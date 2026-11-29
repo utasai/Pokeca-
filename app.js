@@ -2941,9 +2941,30 @@
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `pokeca_full_${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.json`;
+      const countStateOwnedTotal = (st) => {
+      if (!st || !Array.isArray(st.packs)) return 0;
+      let total = 0;
+      st.packs.forEach((p) => {
+        const list = p.cards || p.slots || [];
+        list.forEach((c) => {
+          if (!c) return;
+          total += Number(c.owned ?? c.count ?? c.qty ?? 0) || 0;
+        });
+      });
+      return total;
+    };
+
+    on("exportJsonBtn", "click", () => {
+      const photos = {}; photoCache.forEach((v, k) => { photos[k] = v; });
+      const battleCards = loadBattleCardsData();
+      const totalOwned = countStateOwnedTotal(state);
+      const blob = new Blob([JSON.stringify({ version: 21, state, photos, battleCards })], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `pokeca_full_${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.json`;
       a.click();
       recordBackupTimestamp();
-      showToast("完全バックアップ（写真・対戦データ込み）を書き出しました");
+      showToast(`完全バックアップ書き出し完了（枚数計${totalOwned}枚・写真${Object.keys(photos).length}枚・対戦データ込み）`);
     });
 
     on("importJsonBtn", "click", () => { const i = $("jsonImportInput"); if (i) { i.value = ""; i.click(); } });
@@ -2957,42 +2978,40 @@
             state = d.state;
             if (!Array.isArray(state.regulations) || state.regulations.length === 0) state.regulations = [...DEFAULT_REGULATIONS];
             syncAllDecksInUseCounts(); refreshRegulationSelectOptions(); rebuildPocketRegPills(); saveState();
-            if (d.photos && Object.keys(d.photos).length > 0) {
-              for (const [k, v] of Object.entries(d.photos)) await savePhotoToDB(k, v);
-            }
+
             let battleRestored = 0;
             if (d.battleCards && typeof d.battleCards === "object" && !Array.isArray(d.battleCards)) {
               saveBattleCardsData(d.battleCards);
               battleRestored = Object.keys(d.battleCards).length;
             }
+
+            // ★写真保存を待たずに先に枚数・デッキを画面へ反映
             renderAll();
-            const bMsg = battleRestored > 0 ? "（対戦データ含む）" : "";
-            showToast(d.light ? `軽量バックアップから復元しました${bMsg}` : `バックアップから復元しました${bMsg}`);
+
+            let photoRestored = 0;
+            if (d.photos && Object.keys(d.photos).length > 0) {
+              for (const [k, v] of Object.entries(d.photos)) {
+                try {
+                  await savePhotoToDB(k, v);
+                  photoRestored++;
+                } catch (_) {}
+              }
+              renderAll();
+            }
+
+            const totalOwned = countStateOwnedTotal(state);
+            const bMsg = battleRestored > 0 ? "・対戦データ" : "";
+            const pMsg = photoRestored > 0 ? `・写真${photoRestored}枚` : "";
+            showToast(d.light
+              ? `軽量バックアップから復元しました（枚数計${totalOwned}枚${bMsg}）`
+              : `完全バックアップから復元しました（枚数計${totalOwned}枚${pMsg}${bMsg}）`);
+          } else {
+            showToast("バックアップ形式が一致しません");
           }
         } catch (_) { showToast("読み込みに失敗しました"); }
       };
       r.readAsText(f);
     });
-
-    on("resetAllBtn", "click", () => {
-      askConfirm("すべての登録データとデッキを削除して初期状態に戻しますか？", () => {
-        state = { viewMode: "grid", packSort: "manual", deckSort: "manual", regulations: [...DEFAULT_REGULATIONS], packs: createEmptyNinePacks(), decks: [] };
-        refreshRegulationSelectOptions(); rebuildPocketRegPills(); saveState(); renderAll();
-        showToast("初期状態に戻しました");
-      });
-    });
-
-    on("confirmCancelBtn", "click", () => { if ($("confirmModal")) $("confirmModal").classList.remove("is-open"); confirmCallback = null; });
-    on("confirmOkBtn", "click", () => {
-      if ($("confirmModal")) $("confirmModal").classList.remove("is-open");
-      if (confirmCallback) confirmCallback(); confirmCallback = null;
-    });
-
-    if (missingIds.length > 0) {
-      showDiagError(`index.htmlに不足IDあり(${missingIds.length}件): ${missingIds.slice(0, 5).join(", ")}`);
-    }
-  }
-
   patchFileInputsForIOS();
   loadState();
   bindEvents();
