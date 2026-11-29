@@ -2981,14 +2981,16 @@
       showToast("軽量バックアップ（枚数・デッキ・対戦データ）を書き出しました");
     });
 
-         const countStateOwnedTotal = (st) => {
+       const countStateOwnedTotal = (st) => {
       if (!st || !Array.isArray(st.packs)) return 0;
       let total = 0;
       st.packs.forEach((p) => {
-        const list = p.cards || p.slots || [];
+        const raw = (p && (p.cards || p.slots)) || null;
+        if (!raw) return;
+        const list = Array.isArray(raw) ? raw : Object.values(raw);
         list.forEach((c) => {
-          if (!c) return;
-          total += Number(c.owned ?? c.count ?? c.qty ?? 0) || 0;
+          if (!c || typeof c !== "object") return;
+          total += Number(c.qty ?? c.owned ?? c.count ?? 0) || 0;
         });
       });
       return total;
