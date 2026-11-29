@@ -3003,8 +3003,28 @@
           }
         } catch (_) { showToast("読み込みに失敗しました"); }
       };
-      r.readAsText(f);
+     r.readAsText(f);
     });
+
+    on("resetAllBtn", "click", () => {
+      askConfirm("すべての登録データとデッキを削除して初期状態に戻しますか？", () => {
+        state = { viewMode: "grid", packSort: "manual", deckSort: "manual", regulations: [...DEFAULT_REGULATIONS], packs: createEmptyNinePacks(), decks: [] };
+        refreshRegulationSelectOptions(); rebuildPocketRegPills(); saveState(); renderAll();
+        showToast("初期状態に戻しました");
+      });
+    });
+
+    on("confirmCancelBtn", "click", () => { if ($("confirmModal")) $("confirmModal").classList.remove("is-open"); confirmCallback = null; });
+    on("confirmOkBtn", "click", () => {
+      if ($("confirmModal")) $("confirmModal").classList.remove("is-open");
+      if (confirmCallback) confirmCallback(); confirmCallback = null;
+    });
+
+    if (missingIds.length > 0) {
+      showDiagError(`index.htmlに不足IDあり(${missingIds.length}件): ${missingIds.slice(0, 5).join(", ")}`);
+    }
+  }
+
   patchFileInputsForIOS();
   loadState();
   bindEvents();
