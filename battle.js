@@ -2176,7 +2176,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
     return { ok: true, summary: card.effectText || "カードを使用" };
   }
 
-  /* ================= オフラインAI思考ルーチン ================= */
+ /* ================= オフラインAI思考ルーチン ================= */
   async function runAiTurn(sid) {
     if (!isSessionAlive(sid) || G.phase !== "play" || G.activeSide !== "ai" || aiBusy) return;
     aiBusy = true;
@@ -2206,6 +2206,10 @@ const swMode = getAttackSwitchOpponentMode(atk);
         }, sid);
       }
 
+      // ★1.5 特性発動①（サポート・グッズ前にドロー／サーチ系を発動）
+      await runAiAbilities(sid);
+      if (!isSessionAlive(sid) || G.phase !== "play") return;
+
       // 2. サポート使用
       if (isSessionAlive(sid) && !(G.turn === 1 && G.firstSide === "ai") && !G.supporterUsedThisTurn) {
         const arven = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "arven");
@@ -2233,22 +2237,60 @@ const swMode = getAttackSwitchOpponentMode(atk);
         }
       }
 
-      // 3. グッズ・どうぐ使用
+      // 3. グッズ・どうぐ使用（★ふうせん優先装着に対応）
       const aiGoodsEffects = ["rare_candy", "search_basic", "search_poffin", "energy_search", "recover_discard", "super_rod", "energy_retrieval", "pal_pad", "energy_switch", "heal30", "search_pokemon"];
       for (let g = 0; g < 5; g++) {
         if (!isSessionAlive(sid) || G.phase !== "play") return;
-        const tool = ai.hand.find((c) => c.category === "tool");
-        if (tool && ai.active && !ai.active.tool) {
-          ai.hand = ai.hand.filter((c) => c.uid !== tool.uid);
-          ai.active.tool = tool;
-          addLog(`🛠️ AIが${ai.active.card.name}に「${tool.name}」をつけた。`, "trainer");
+
+        const aiBoardSlots = [
+          ai.active ? { sl: ai.active, sel: "#btlAiActive .btl-pkm-card", isAct: true } : null,
+          ...ai.bench.map((b, i) => ({ sl: b, sel: `[data-ai-bench="${i}"] .btl-pkm-card`, isAct: false }))
+        ].filter(Boolean);
+
+        let pickedTool = null;
+        let pickedTarget = null;
+        for (const t of ai.hand.filter((c) => c.category === "tool")) {
+          const freeSlots = aiBoardSlots.filter((x) => !x.sl.tool);
+          if (freeSlots.length === 0) break;
+          const isBalloon = t.trainerEffect === "tool_retreat2" || String(t.name || "").includes("ふうせん");
+          if (isBalloon) {
+            // ふうせん：にげるエネ1以上のポケモン優先（バトル場 → にげるが重いベンチ）
+            const cands = freeSlots.filter((x) => getRetreatCost(x.sl) >= 1);
+            if (cands.length > 0) {
+              cands.sort((a, b) => {
+                if (a.isAct !== b.isAct) return a.isAct ? -1 : 1;
+                return getRetreatCost(b.sl) - getRetreatCost(a.sl);
+              });
+              pickedTool = t;
+              pickedTarget = cands[0];
+              break;
+            }
+          } else {
+            // その他のどうぐ：バトル場優先、埋まっていればエネが多いベンチへ
+            const actFree = freeSlots.find((x) => x.isAct);
+            if (actFree) {
+              pickedTool = t;
+              pickedTarget = actFree;
+              break;
+            }
+            freeSlots.sort((a, b) => (b.sl.energies.length - a.sl.energies.length) || ((Number(b.sl.card.hp) || 0) - (Number(a.sl.card.hp) || 0)));
+            pickedTool = t;
+            pickedTarget = freeSlots[0];
+            break;
+          }
+        }
+
+        if (pickedTool && pickedTarget) {
+          ai.hand = ai.hand.filter((c) => c.uid !== pickedTool.uid);
+          pickedTarget.sl.tool = pickedTool;
+          addLog(`🛠️ AIが${pickedTarget.sl.card.name}に「${pickedTool.name}」をつけた。`, "trainer");
           renderBattleArena();
-          flashBoardTarget("#btlAiActive .btl-pkm-card");
+          flashBoardTarget(pickedTarget.sel);
           await showActionCutin({
             badge: "🛠️ AI：ポケモンのどうぐ",
-            title: tool.name,
-            detail: `${ai.active.card.name} につけた`,
-            card: tool,
+            title: pickedTool.name,
+            detail: `${pickedTarget.sl.card.name} につけた`,
+            card: pickedTool,
             accent: "trainer",
             duration: 1350
           }, sid);
@@ -2303,6 +2345,10 @@ const swMode = getAttackSwitchOpponentMode(atk);
         }
       }
 
+      // ★4.5 特性発動②（新しく進化したポケモンの特性を発動）
+      await runAiAbilities(sid);
+      if (!isSessionAlive(sid) || G.phase !== "play") return;
+
       // 5. エネルギー付与
       const ene = ai.hand.find((c) => c.category === "energy");
       if (isSessionAlive(sid) && ene && !G.energyAttachedThisTurn) {
@@ -2336,6 +2382,10 @@ const swMode = getAttackSwitchOpponentMode(atk);
         }
       }
 
+      // ★5.5 にげる判断（ふうせん・スタジアム込みで交代を検討）
+      await tryAiRetreat(sid);
+      if (!isSessionAlive(sid) || G.phase !== "play") return;
+
       // 6. ワザ実行（ねむり・マヒ時はスキップ）
       const aiCanAttackState = !(ai.active && ai.active.status && (ai.active.status.special === "asleep" || ai.active.status.special === "paralyzed"));
       if (isSessionAlive(sid) && G.phase === "play" && ai.active && aiCanAttackState && !(G.turn === 1 && G.firstSide === "ai")) {
@@ -2362,7 +2412,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
         await endTurn();
       }
     } finally {
-      if (isSessionAlive(sid) && G && G.activeSide === "player") aiBusy = false;
+      if (isSessionAlive(sid) && G && (G.activeSide === "player" || G.phase !== "play")) aiBusy = false;
     }
   }
 
@@ -2857,16 +2907,317 @@ function useStadiumEffect(sideKey) {
     renderBattleArena();
     openManualAssistMenu();
   }
-  function openStadiumZoom() {
-    if (!G || !G.stadium) return;
-    zoomState = {
-      mode: "stadium",
-      idx: 0,
-      owner: "field",
-      list: [G.stadium]
+ /* AI側：盤面のポケモンの特性を自動発動する（1匹につき1ターン1回・カットイン演出つき） */
+  async function runAiAbilities(sid) {
+    if (!G || G.phase !== "play" || G.activeSide !== "ai") return;
+    const alive = () => (sid == null || typeof isSessionAlive !== "function" || isSessionAlive(sid)) && G && G.phase === "play";
+    const side = G.ai;
+    const slotEntries = [
+      side.active ? { slot: side.active, sel: "#btlAiActive .btl-pkm-card" } : null,
+      ...side.bench.map((b, idx) => ({ slot: b, sel: `[data-ai-bench="${idx}"] .btl-pkm-card` }))
+    ].filter(Boolean);
+
+    for (const entry of slotEntries) {
+      if (!alive()) return;
+      const slot = entry.slot;
+      const card = slot.card;
+      if (!card) continue;
+      const abName = String(card.abilityName || "").trim();
+      const eff = card.abilityType || "none";
+      if (!abName || eff === "none") continue;
+
+      const usedKey = `${G.turn}:${card.uid}`;
+      if (slot.abilityUsedKey === usedKey) continue;
+
+      let cutin = null;
+      let flashSel = entry.sel;
+
+      if (eff === "draw1" || eff === "draw2") {
+        if (side.deck.length > 0) {
+          const cnt = eff === "draw2" ? 2 : 1;
+          const drawn = drawCards(side, cnt);
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${drawn.length}枚ドロー！`, "trainer");
+          cutin = {
+            badge: "✨ AI：特性発動",
+            title: `${card.name}「${abName}」`,
+            detail: `山札を${drawn.length}枚引いた`,
+            card: card,
+            accent: "trainer",
+            duration: 1400
+          };
+        }
+      } else if (eff === "draw_to_5") {
+        const need = 5 - side.hand.length;
+        if (need > 0 && side.deck.length > 0) {
+          const drawn = drawCards(side, need);
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${drawn.length}枚ドロー！`, "trainer");
+          cutin = {
+            badge: "✨ AI：特性発動",
+            title: `${card.name}「${abName}」`,
+            detail: `手札が5枚になるまで${drawn.length}枚引いた`,
+            card: card,
+            accent: "trainer",
+            duration: 1400
+          };
+        }
+      } else if (eff === "search_any") {
+        if (side.deck.length > 0) {
+          const hasEne = side.hand.some((c) => c.category === "energy");
+          const board = [side.active, ...side.bench].filter(Boolean);
+          // 進化できるポケモン → 不足エネルギー → サポート → たねポケモン の優先順で選ぶ
+          const chosen =
+            side.deck.find((c) => c.category === "pokemon" && board.some((sl) => canEvolveOnto(c, sl, G.turn))) ||
+            (!hasEne ? side.deck.find((c) => c.category === "energy") : null) ||
+            side.deck.find((c) => c.category === "support") ||
+            side.deck.find((c) => c.category === "goods" || c.category === "tool") ||
+            side.deck.find((c) => c.category === "pokemon" && (c.stage || "たね") === "たね") ||
+            side.deck[0];
+          if (chosen) {
+            side.deck = side.deck.filter((x) => x.uid !== chosen.uid);
+            side.hand.push(chosen);
+            shuffle(side.deck);
+            slot.abilityUsedKey = usedKey;
+            addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で山札から1枚手札に加えた！`, "trainer");
+            cutin = {
+              badge: "✨ AI：特性発動",
+              title: `${card.name}「${abName}」`,
+              detail: "山札から好きなカードを1枚手札に加えた",
+              card: card,
+              accent: "trainer",
+              duration: 1400
+            };
+          }
+        }
+      } else if (eff === "search_basic_bench") {
+        if (side.bench.length < 5) {
+          const basics = side.deck.filter((c) => c.category === "pokemon" && (c.stage || "たね") === "たね");
+          if (basics.length > 0) {
+            basics.sort((a, b) => (Number(b.hp) || 0) - (Number(a.hp) || 0));
+            const chosen = basics[0];
+            side.deck = side.deck.filter((x) => x.uid !== chosen.uid);
+            side.bench.push(createPokemonSlot(chosen, G.turn));
+            const newBenchIdx = side.bench.length - 1;
+            shuffle(side.deck);
+            slot.abilityUsedKey = usedKey;
+            addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${chosen.name}をベンチに出した！`, "trainer");
+            flashSel = `[data-ai-bench="${newBenchIdx}"] .btl-pkm-card`;
+            cutin = {
+              badge: "✨ AI：特性発動",
+              title: `${card.name}「${abName}」`,
+              detail: `山札から${chosen.name}をベンチに出した`,
+              card: chosen,
+              accent: "ai",
+              duration: 1450
+            };
+          }
+        }
+      } else if (eff === "attach_ene_deck" || eff === "attach_ene_discard") {
+        const fromDeck = eff === "attach_ene_deck";
+        const srcArr = fromDeck ? side.deck : side.discard;
+        const ene = srcArr.find((c) => c.category === "energy");
+        const targets = [side.active, ...side.bench].filter(Boolean);
+        if (ene && targets.length > 0) {
+          // バトル場、またはワザに必要なエネが足りていないポケモンを優先
+          const target = targets.find((sl) => {
+            const maxCost = Math.max(0, ...(sl.card.attacks || []).map((a) => Number(a.cost) || 0));
+            return sl.energies.length < maxCost;
+          }) || side.active || targets[0];
+          if (fromDeck) {
+            side.deck = side.deck.filter((x) => x.uid !== ene.uid);
+            shuffle(side.deck);
+          } else {
+            side.discard = side.discard.filter((x) => x.uid !== ene.uid);
+          }
+          target.energies.push(ene);
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${target.card.name}に${ene.name}をつけた！`, "trainer");
+          const tIdx = side.bench.indexOf(target);
+          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? `[data-ai-bench="${tIdx}"] .btl-pkm-card` : entry.sel);
+          cutin = {
+            badge: "✨ AI：特性発動",
+            title: `${card.name}「${abName}」`,
+            detail: `${fromDeck ? "山札" : "トラッシュ"}から${target.card.name}に${ene.name}をつけた`,
+            card: card,
+            accent: "energy",
+            duration: 1450
+          };
+        }
+      } else if (eff === "heal30") {
+        const hurt = [side.active, ...side.bench].filter((sl) => sl && sl.damage > 0);
+        if (hurt.length > 0) {
+          hurt.sort((a, b) => b.damage - a.damage);
+          const target = hurt[0];
+          target.damage = Math.max(0, target.damage - 30);
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${target.card.name}のHPを30回復！`, "trainer");
+          const tIdx = side.bench.indexOf(target);
+          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? `[data-ai-bench="${tIdx}"] .btl-pkm-card` : entry.sel);
+          cutin = {
+            badge: "✨ AI：特性発動",
+            title: `${card.name}「${abName}」`,
+            detail: `${target.card.name}のHPを30回復した`,
+            card: card,
+            accent: "trainer",
+            duration: 1400
+          };
+        }
+      } else if (eff === "dmg_opp20") {
+        const oppTargets = [G.player.active, ...G.player.bench].filter(Boolean);
+        if (oppTargets.length > 0) {
+          // きぜつさせられる相手を最優先、なければバトル場
+          const target =
+            oppTargets.find((sl) => getMaxHp(sl) - sl.damage <= 20) ||
+            G.player.active ||
+            oppTargets[0];
+          target.damage += 20;
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」であなたの${target.card.name}に20ダメージ！`, "attack");
+          renderBattleArena();
+          flashBoardTarget(entry.sel);
+          await showActionCutin({
+            badge: "✨ AI：特性発動",
+            title: `${card.name}「${abName}」`,
+            detail: `あなたの${target.card.name}に20ダメージ！`,
+            card: card,
+            accent: "ai",
+            duration: 1450
+          }, sid);
+          if (!alive()) return;
+
+          if (target.damage >= getMaxHp(target)) {
+            const prizeTake = Number(target.card.prizeCount) || 1;
+            const isPlAct = target === G.player.active;
+            if (isPlAct) G.player.active = null;
+            else G.player.bench = G.player.bench.filter((x) => x !== target);
+            G.player.discard.push(...target.stack, ...target.energies);
+            if (target.tool) G.player.discard.push(target.tool);
+
+            let takenCount = 0;
+            for (let i = 0; i < prizeTake && side.prizes.length > 0; i++) {
+              side.hand.push(side.prizes.shift());
+              takenCount++;
+            }
+            addLog(`💀 あなたの${target.card.name}がきぜつ！相手がサイドを${takenCount}枚取った！`, "ko");
+            if (side.prizes.length === 0) {
+              renderBattleArena();
+              endMatch("ai", "相手がサイドをすべて取り切った…");
+              return;
+            }
+            if (isPlAct) {
+              if (G.player.bench.length === 0) {
+                renderBattleArena();
+                endMatch("ai", "あなたの場にポケモンがいなくなった…");
+                return;
+              }
+              if (G.player.bench.length === 1) {
+                G.player.active = G.player.bench.shift();
+                addLog(`あなたは${G.player.active.card.name}をバトル場に出した。`, "info");
+              } else {
+                renderBattleArena();
+                await new Promise((resolve) => {
+                  openSelectModal("🔄 バトル場に出すポケモンを選択", "特性のダメージできぜつしました。次に出すポケモンを選んでください", G.player.bench.map((b, idx) => ({
+                    label: `${b.card.name}（HP ${getMaxHp(b) - b.damage}/${getMaxHp(b)}・エネ${b.energies.length}）`,
+                    photoUrl: b.card.photoUrl,
+                    card: b.card,
+                    onPick: () => {
+                      const [picked] = G.player.bench.splice(idx, 1);
+                      G.player.active = picked;
+                      addLog(`あなたは${picked.card.name}をバトル場に出した。`, "info");
+                      resolve();
+                    }
+                  })), false);
+                });
+              }
+            }
+            renderBattleArena();
+          }
+          continue;
+        }
+      }
+
+      if (cutin) {
+        renderBattleArena();
+        flashBoardTarget(flashSel);
+        await showActionCutin(cutin, sid);
+      }
+    }
+  }
+
+  /* AI側：ふうせん(-2)・スタジアム(-1)を計算してベンチへにげる判断（カットイン演出つき） */
+  async function tryAiRetreat(sid) {
+    if (!G || G.phase !== "play" || G.activeSide !== "ai" || G.retreatedThisTurn) return;
+    const alive = () => (sid == null || typeof isSessionAlive !== "function" || isSessionAlive(sid)) && G && G.phase === "play";
+    const act = G.ai.active;
+    if (!act || G.ai.bench.length === 0) return;
+    if (act.status && (act.status.special === "asleep" || act.status.special === "paralyzed")) return;
+
+    const cost = getRetreatCost(act);
+    if (act.energies.length < cost) return;
+
+    const getBestDmg = (sl) => {
+      const usable = (sl.card.attacks || []).filter((a) => sl.energies.length >= (Number(a.cost) || 0));
+      return usable.length > 0 ? Math.max(...usable.map((a) => Number(a.damage) || 0)) : -1;
     };
-    renderCardZoom();
-    document.getElementById("btlHandZoomOverlay").classList.add("is-open");
+
+    const actBest = getBestDmg(act);
+    const actRemHp = getMaxHp(act) - act.damage;
+    const actLowHp = actRemHp <= Math.min(50, Math.floor(getMaxHp(act) * 0.35));
+
+    // ベンチから最も優秀な交代先を探す
+    let bestIdx = -1;
+    let bestScore = -9999;
+    G.ai.bench.forEach((b, idx) => {
+      const bBest = getBestDmg(b);
+      const bRemHp = getMaxHp(b) - b.damage;
+      const score = (bBest >= 0 ? 500 + bBest * 3 : 0) + bRemHp + b.energies.length * 25;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = idx;
+      }
+    });
+    if (bestIdx < 0) return;
+
+    const cand = G.ai.bench[bestIdx];
+    const candBest = getBestDmg(cand);
+    const candRemHp = getMaxHp(cand) - cand.damage;
+
+    // にげる条件：①バトル場がワザを打てずベンチが打てる ②HPピンチで0エネ(ふうせん等)または低コストで元気なベンチへ交代できる
+    const shouldRetreat =
+      (actBest < 0 && candBest >= 0) ||
+      (actBest >= 0 && candBest >= actBest + 40 && cost === 0) ||
+      (actLowHp && candRemHp >= actRemHp + 40 && (cost === 0 || (cost <= 1 && candBest >= 0)));
+
+    if (!shouldRetreat || !alive()) return;
+
+    const baseRet = Number(act.card.retreat ?? 1);
+    for (let i = 0; i < cost; i++) {
+      const popped = act.energies.pop();
+      if (popped) G.ai.discard.push(popped);
+    }
+    clearSlotStatus(act);
+    const [nextAct] = G.ai.bench.splice(bestIdx, 1);
+    G.ai.bench.push(act);
+    G.ai.active = nextAct;
+    G.retreatedThisTurn = true;
+
+    const reason = cost === 0 ? "（必要エネ0）" : `（エネ${cost}トラッシュ）`;
+    const cutinDetail = cost === 0
+      ? (baseRet > 0 ? `ふうせん等の効果で必要エネ0（元${baseRet}）になり交代！` : "必要エネ0でベンチと交代！")
+      : `エネルギーを${cost}個トラッシュしてバトル場へ交代`;
+
+    addLog(`🤖🏃 相手の${act.card.name}がベンチへ逃げ、${nextAct.card.name}がバトル場に出た！${reason}`, "info");
+    renderBattleArena();
+    flashBoardTarget("#btlAiActive .btl-pkm-card");
+    await showActionCutin({
+      badge: "🏃 AI：にげる",
+      title: `${act.card.name} → ${nextAct.card.name}`,
+      detail: cutinDetail,
+      card: nextAct.card,
+      accent: "ai",
+      duration: 1450
+    }, sid);
   }
 function openSelectZoom(items, idx) {
     if (!items || items.length === 0) return;
