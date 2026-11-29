@@ -2934,14 +2934,7 @@
       showToast("軽量バックアップ（枚数・デッキ・対戦データ）を書き出しました");
     });
 
-    on("exportJsonBtn", "click", () => {
-      const photos = {}; photoCache.forEach((v, k) => { photos[k] = v; });
-      const battleCards = loadBattleCardsData();
-      const blob = new Blob([JSON.stringify({ version: 21, state, photos, battleCards })], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `pokeca_full_${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.json`;
-      const countStateOwnedTotal = (st) => {
+         const countStateOwnedTotal = (st) => {
       if (!st || !Array.isArray(st.packs)) return 0;
       let total = 0;
       st.packs.forEach((p) => {
