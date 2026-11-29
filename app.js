@@ -1076,8 +1076,37 @@
     return item ? item.count : 0;
   }
 
+  /* 指定スロットの「デッキ×〇」バッジだけ即更新する補助関数 */
+  function updateSlotDeckBadge(packId, slotNum, targetSlotEl) {
+    const cnt = isPickingForDeck ? getDeckSlotCount(packId, slotNum) : 0;
+    const applyBadge = (el) => {
+      if (!el) return;
+      let badge = el.querySelector(".slot-deck-badge");
+      if (cnt > 0) {
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "slot-deck-badge";
+          el.appendChild(badge);
+        }
+        badge.textContent = `デッキ×${cnt}`;
+      } else if (badge) {
+        badge.remove();
+      }
+    };
+
+    if (targetSlotEl) {
+      applyBadge(targetSlotEl);
+      return;
+    }
+    const pKey = String(packId);
+    const sKey = String(Number(slotNum));
+    document.querySelectorAll(".card-slot[data-pack-id]").forEach((el) => {
+      if (el.dataset.packId === pKey && el.dataset.slotNum === sKey) applyBadge(el);
+    });
+  }
+
   /* エネルギーは無制限で追加可能（通常カードは4枚でループ解除） */
-  function toggleDeckPickSlot(packId, slotNum) {
+  function toggleDeckPickSlot(packId, slotNum, slotEl) {
     const pack = state.packs.find((p) => p.id === packId);
     const card = pack ? (pack.cards[slotNum] || pack.cards[String(slotNum)]) : null;
     const labelName = (card && card.name && card.name.trim()) ? card.name.trim() : `${pack ? pack.name : ""} #${formatSlotNum(slotNum)}`;
@@ -1089,8 +1118,8 @@
     } else {
       tempDeckCards.push({ name: labelName, count: 1, packId, slotNum: Number(slotNum) });
     }
+    updateSlotDeckBadge(packId, slotNum, slotEl);
     renderDeckPickTray();
-    renderBinder();
   }
 
   function triggerBatchPicker(packId, startNum) {
@@ -1240,8 +1269,10 @@
             slotEl.innerHTML = `${deckHtml}${emptyInUseHtml}<span class="slot-empty-num">${formatSlotNum(slotNum)}</span>`;
           }
 
+         slotEl.dataset.packId = String(pack.id);
+          slotEl.dataset.slotNum = String(slotNum);
           slotEl.addEventListener("click", () => {
-            if (isPickingForDeck) toggleDeckPickSlot(pack.id, slotNum);
+            if (isPickingForDeck) toggleDeckPickSlot(pack.id, slotNum, slotEl);
             else openDetailViewer(pack.id, slotNum, false, navTargetsForPack);
           });
           grid.appendChild(slotEl);
