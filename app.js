@@ -1995,20 +1995,26 @@
     return 7;
   }
 
-  function renderDeckPickTray() {
-    const sum = tempDeckCards.reduce((a, c) => a + c.count, 0);
-    if ($("deckTrayTitle")) $("deckTrayTitle").textContent = `🃏 選択中: ${sum} / 60枚（下の図鑑をタップで追加）`;
+ function renderDeckPickTray() {
+    const updateTrayTitle = () => {
+      const sum = tempDeckCards.reduce((a, c) => a + c.count, 0);
+      if ($("deckTrayTitle")) $("deckTrayTitle").textContent = `🃏 選択中: ${sum} / 60枚（下の図鑑をタップで追加）`;
+    };
+    updateTrayTitle();
+
     const strip = $("deckTrayStrip");
     if (!strip) return;
     if (tempDeckCards.length === 0) {
       strip.innerHTML = `<span style="font-size:12px;color:var(--text-secondary);">図鑑のカード枠をタップするとここに並びます</span>`;
       return;
     }
+
+    const prevScroll = strip.scrollLeft;
     strip.innerHTML = tempDeckCards.map((c, idx) => {
       const info = findCardInBinder(c), pUrl = info ? info.photoUrl : "", meta = TYPE_META[info ? info.type : "草"] || TYPE_META["草"];
       return `
         <div class="tray-card-item">
-          <div class="tray-thumb" style="border-color:${meta.border};">${pUrl ? `<img src="${pUrl}" />` : `<span>${meta.icon}</span>`}</div>
+          <div class="tray-thumb" style="border-color:${meta.border};">${pUrl ? `<img src="${pUrl}" loading="lazy" />` : `<span>${meta.icon}</span>`}</div>
           <div class="tray-step-row">
             <button class="tray-mini-btn minus" data-idx="${idx}" type="button">−</button>
             <span class="tray-cnt">${c.count}</span>
@@ -2017,14 +2023,44 @@
         </div>
       `;
     }).join("");
+
     strip.querySelectorAll(".minus").forEach((b) => b.addEventListener("click", () => {
       const i = Number(b.dataset.idx);
-      if (tempDeckCards[i].count <= 1) tempDeckCards.splice(i, 1); else tempDeckCards[i].count -= 1;
-      renderDeckPickTray(); renderBinder();
+      const target = tempDeckCards[i];
+      if (!target) return;
+      const { packId, slotNum } = target;
+
+      if (target.count <= 1) {
+        tempDeckCards.splice(i, 1);
+        if (packId != null && slotNum != null && typeof updateSlotDeckBadge === "function") {
+          updateSlotDeckBadge(packId, slotNum);
+        }
+        renderDeckPickTray();
+      } else {
+        target.count -= 1;
+        const cntEl = b.parentElement && b.parentElement.querySelector(".tray-cnt");
+        if (cntEl) cntEl.textContent = target.count;
+        updateTrayTitle();
+        if (packId != null && slotNum != null && typeof updateSlotDeckBadge === "function") {
+          updateSlotDeckBadge(packId, slotNum);
+        }
+      }
     }));
+
     strip.querySelectorAll(".plus").forEach((b) => b.addEventListener("click", () => {
-      tempDeckCards[Number(b.dataset.idx)].count += 1; renderDeckPickTray(); renderBinder();
+      const i = Number(b.dataset.idx);
+      const target = tempDeckCards[i];
+      if (!target) return;
+      target.count += 1;
+      const cntEl = b.parentElement && b.parentElement.querySelector(".tray-cnt");
+      if (cntEl) cntEl.textContent = target.count;
+      updateTrayTitle();
+      if (target.packId != null && target.slotNum != null && typeof updateSlotDeckBadge === "function") {
+        updateSlotDeckBadge(target.packId, target.slotNum);
+      }
     }));
+
+    strip.scrollLeft = prevScroll;
   }
 
   function renderDecksTab() {
