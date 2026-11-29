@@ -1247,32 +1247,79 @@
           grid.appendChild(slotEl);
         });
         wrap.appendChild(grid);
-      } else {
+     } else {
         const listDiv = document.createElement("div");
         listDiv.className = "list-view-container";
+        const regPillEl = header.querySelector(".pack-progress-pill");
+        const secPillEl = header.querySelector(".pack-secret-pill");
+
+        const scheduleListSave = () => {
+          clearTimeout(window.__pokecaListSaveTimer);
+          window.__pokecaListSaveTimer = setTimeout(() => {
+            saveState();
+            if (typeof renderTopStats === "function") renderTopStats();
+          }, 250);
+        };
+
         visibleSlots.forEach((slotNum) => {
-          const card = cardsMap[slotNum] || cardsMap[String(slotNum)] || { name: "", type: "草", rarity: "C", regulation: packReg, qty: 0, inUse: 0 };
-          const qty = Number(card.qty) || 0, inUse = Number(card.inUse) || 0, cReg = card.regulation || packReg;
+          const existing = cardsMap[slotNum] || cardsMap[String(slotNum)];
+          const card = existing || { name: "", type: "草", rarity: "C", regulation: packReg, qty: 0, inUse: 0 };
+          const initQty = Number(card.qty) || 0;
+          const inUse = Number(card.inUse) || 0;
+          const cReg = card.regulation || packReg;
           const meta = TYPE_META[card.type] || TYPE_META["無色"];
           const photoUrl = photoCache.get(getPhotoKey(pack.id, slotNum)) || "";
           const row = document.createElement("div");
-          row.className = "list-card-row";
+          row.className = `list-card-row${initQty === 0 ? " is-zero" : ""}`;
           row.innerHTML = `
-            <div class="list-thumb">${photoUrl ? `<img src="${photoUrl}" />` : `<span>${meta.icon}</span>`}</div>
+            <div class="list-thumb">${photoUrl ? `<img src="${photoUrl}" loading="lazy" />` : `<span>${meta.icon}</span>`}</div>
             <div class="list-info">
               <div style="font-weight:800;font-size:13px;">#${formatSlotNum(slotNum)} ${escapeHtml(card.name || "未登録")}</div>
               <div style="font-size:11px;color:var(--text-secondary);">${meta.icon} ${escapeHtml(card.type || "草")} ${card.rarity && card.rarity !== "-" ? `・${escapeHtml(card.rarity)}` : ""} ${cReg && cReg !== "-" ? `・レギュ${escapeHtml(cReg)}` : ""} ・使用中 ${inUse}枚</div>
             </div>
             <div class="list-stepper">
               <button class="mini-step-btn minus" type="button">−</button>
-              <span style="font-weight:900;min-width:20px;text-align:center;">${qty}</span>
+              <span class="list-qty-num" style="font-weight:900;min-width:20px;text-align:center;">${initQty}</span>
               <button class="mini-step-btn plus" type="button">＋</button>
             </div>
           `;
+
+          const qtyEl = row.querySelector(".list-qty-num");
+          const updateQty = (delta) => {
+            const curQty = Number(card.qty) || 0;
+            const nextQty = Math.max(0, curQty + delta);
+            if (nextQty === curQty) return;
+
+            card.qty = nextQty;
+            if (!pack.cards) pack.cards = {};
+            pack.cards[slotNum] = card;
+
+            // 1. この行の枚数表示と0枚クラスだけ即更新（renderAllは呼ばない）
+            if (qtyEl) qtyEl.textContent = nextQty;
+            row.classList.toggle("is-zero", nextQty === 0);
+
+            // 2. 0枚⇔1枚以上が変わったときだけパック見出しの所持種類数を即更新
+            const wasOwned = curQty > 0;
+            const isOwned = nextQty > 0;
+            if (wasOwned !== isOwned) {
+              const diff = isOwned ? 1 : -1;
+              if (slotNum <= regTotal) {
+                ownedReg = Math.max(0, ownedReg + diff);
+                if (regPillEl) regPillEl.textContent = `◆ 通常 ${ownedReg} / ${regTotal}`;
+              } else {
+                ownedSec = Math.max(0, ownedSec + diff);
+                if (secPillEl) secPillEl.textContent = `✨ SEC ${ownedSec} / ${secTotal}`;
+              }
+            }
+
+            // 3. 保存と上部集計は連打終了の0.25秒後に1回だけ実行
+            scheduleListSave();
+          };
+
           row.querySelector(".list-thumb").addEventListener("click", () => openDetailViewer(pack.id, slotNum, false, navTargetsForPack));
           row.querySelector(".list-info").addEventListener("click", () => openDetailViewer(pack.id, slotNum, false, navTargetsForPack));
-          row.querySelector(".minus").addEventListener("click", () => { if (qty > 0) { card.qty = qty - 1; pack.cards[slotNum] = card; saveState(); renderAll(); } });
-          row.querySelector(".plus").addEventListener("click", () => { card.qty = qty + 1; pack.cards[slotNum] = card; saveState(); renderAll(); });
+          row.querySelector(".minus").addEventListener("click", () => updateQty(-1));
+          row.querySelector(".plus").addEventListener("click", () => updateQty(1));
           listDiv.appendChild(row);
         });
         wrap.appendChild(listDiv);
