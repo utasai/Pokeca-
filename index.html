@@ -30,6 +30,20 @@
   <input type="file" id="batchAlbumInput" accept="image/*" multiple style="display:none" />
   <input type="file" id="jsonImportInput" accept=".json,application/json" style="display:none" />
 
+<!-- パック単位の写真バックアップ・復元 -->
+<div class="panel-card" style="margin-top:12px;">
+  <div style="font-weight:800;font-size:14px;margin-bottom:6px;">📦 パック単位の写真移行（軽量版）</div>
+  <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">
+    1パック分ずつ写真をJSONで書き出し・復元します（先に軽量バックアップでパック構造を揃えてから復元してください）。
+  </div>
+  <select id="packPhotoExportSelect" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border-light);margin-bottom:8px;font-size:13px;"></select>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button id="exportPackPhotosBtn" type="button" style="flex:1;padding:10px 12px;border-radius:10px;font-weight:700;cursor:pointer;">📤 このパックの写真を書き出し</button>
+    <button id="importPackPhotosBtn" type="button" style="flex:1;padding:10px 12px;border-radius:10px;font-weight:700;cursor:pointer;">📥 パック写真JSONを復元</button>
+  </div>
+  <input id="packPhotoImportInput" type="file" style="display:none;" />
+</div>
+  
   <!-- 上部1/3追従：デッキ作成・図鑑選択トレイ -->
   <div id="deckPickTray" class="deck-pick-tray">
     <div class="deck-pick-tray-inner">
