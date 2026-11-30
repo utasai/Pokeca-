@@ -995,6 +995,7 @@
     if (isPickingForDeck) renderDeckPickTray();
     if (activeDetailDeckId && $("pocketDeckSheet") && $("pocketDeckSheet").classList.contains("is-open")) {
       openDeckDetailModal(activeDetailDeckId);
+    if (typeof refreshPackPhotoSelect === "function") refreshPackPhotoSelect();
     }
   }
 
@@ -3093,6 +3094,150 @@
               saveBattleCardsData(d.battleCards);
               battleRestored = Object.keys(d.battleCards).length;
             }
+
+            // パック写真移行プルダウンを更新（各パックの登録写真数つき）
+    function refreshPackPhotoSelect() {
+      const sel = $("packPhotoExportSelect");
+      if (!sel) return;
+      const prevVal = sel.value;
+      const packs = (typeof getSortedPacks === "function") ? getSortedPacks() : (state.packs || []);
+      sel.innerHTML = packs.map((p) => {
+        let pCnt = 0;
+        for (let s = 1; s <= (p.total || 0); s++) {
+          if (photoCache.get(getPhotoKey(p.id, s))) pCnt++;
+        }
+        return `<option value="${escapeHtml(String(p.id))}">${escapeHtml(p.name)}（写真 ${pCnt}枚）</option>`;
+      }).join("");
+      if (prevVal && packs.some((p) => String(p.id) === prevVal)) {
+        sel.value = prevVal;
+      }
+    }
+
+    // photoCache内のURL（blob: または data:）をBase64データURLへ変換
+    async function photoUrlToDataUrl(url) {
+      if (!url) return "";
+      if (url.startsWith("data:")) return url;
+      const res = await fetch(url);
+      const blob = await res.blob();
+      return await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = reject;
+        fr.readAsDataURL(blob);
+      });
+    }
+
+    // 選択した1パック分の写真だけJSON書き出し
+    on("exportPackPhotosBtn", "click", async () => {
+      const sel = $("packPhotoExportSelect");
+      const packId = sel ? sel.value : "";
+      const pack = (state.packs || []).find((p) => String(p.id) === String(packId));
+      if (!pack) return showToast("書き出すパックを選択してください");
+
+      showToast(`「${pack.name}」の写真を準備中...`);
+      const photos = {};
+      let count = 0;
+      const maxSlot = Math.max(
+        Number(pack.total) || 0,
+        ...Object.keys(pack.cards || {}).map((k) => Number(k) || 0)
+      );
+
+      for (let s = 1; s <= maxSlot; s++) {
+        const url = photoCache.get(getPhotoKey(pack.id, s));
+        if (!url) continue;
+        try {
+          photos[String(s)] = await photoUrlToDataUrl(url);
+          count++;
+        } catch (err) {
+          console.error(`slot ${s} 変換失敗:`, err);
+        }
+      }
+
+      if (count === 0) {
+        return showToast(`「${pack.name}」には保存された写真がありません`);
+      }
+
+      const payload = {
+        type: "pokeca_pack_photos_v1",
+        exportedAt: new Date().toISOString(),
+        packId: pack.id,
+        packName: pack.name,
+        photos
+      };
+
+      const safeName = String(pack.name || pack.id).replace(/[\\/:*?"<>|\s]+/g, "_");
+      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+      const dlUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = dlUrl;
+      a.download = `pokeca_photos_${safeName}_${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 3000);
+
+      showToast(`「${pack.name}」の写真 ${count}枚を書き出しました`);
+    });
+
+    // パック写真JSONの復元ボタン
+    on("importPackPhotosBtn", "click", () => {
+      const inp = $("packPhotoImportInput");
+      if (!inp) return;
+      inp.value = "";
+      inp.click();
+    });
+
+    // パック写真JSONの読み込みと保存
+    on("packPhotoImportInput", "change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const fr = new FileReader();
+      fr.onload = async () => {
+        try {
+          const payload = JSON.parse(fr.result);
+          if (!payload || payload.type !== "pokeca_pack_photos_v1" || !payload.photos) {
+            throw new Error("パック写真バックアップの形式ではありません");
+          }
+
+          // ID一致を優先し、見つからなければパック名一致で紐づける
+          const targetPack =
+            (state.packs || []).find((p) => String(p.id) === String(payload.packId)) ||
+            (state.packs || []).find((p) => p.name === payload.packName);
+
+          if (!targetPack) {
+            throw new Error(`対象パック「${payload.packName || payload.packId}」がありません。先に軽量バックアップを復元してください`);
+          }
+
+          const entries = Object.entries(payload.photos);
+          let restored = 0;
+
+          for (const [slotStr, dataUrl] of entries) {
+            if (!dataUrl || typeof dataUrl !== "string") continue;
+            const slotNum = Number(slotStr);
+            const key = getPhotoKey(targetPack.id, slotNum);
+
+            // ★重要：アプリ内のIndexedDB保存関数に合わせる箇所（下の「3. IndexedDB保存の1行確認」を参照）
+            await savePhotoToIdb(key, dataUrl);
+            photoCache.set(key, dataUrl);
+            restored++;
+          }
+
+          refreshPackPhotoSelect();
+          if (typeof renderAll === "function") renderAll();
+          showToast(`「${targetPack.name}」の写真 ${restored}枚を復元しました`);
+        } catch (err) {
+          console.error(err);
+          showToast(`写真復元失敗: ${(err && err.message) || "不明なエラー"}`);
+        } finally {
+          e.target.value = "";
+        }
+      };
+      fr.readAsText(file);
+    });
+
+    // 初期表示時にプルダウンを埋める
+    refreshPackPhotoSelect();
 
             // ★写真保存を待たずに先に枚数・デッキを画面へ反映
             renderAll();
