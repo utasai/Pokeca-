@@ -3217,9 +3217,7 @@
             const slotNum = Number(slotStr);
             const key = getPhotoKey(targetPack.id, slotNum);
 
-            // ★重要：アプリ内のIndexedDB保存関数に合わせる箇所（下の「3. IndexedDB保存の1行確認」を参照）
-            await savePhotoToIdb(key, dataUrl);
-            photoCache.set(key, dataUrl);
+            await savePhotoToDB(key, dataUrl);
             restored++;
           }
 
