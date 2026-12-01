@@ -69,6 +69,26 @@
     tool_dmg20: "どうぐ：つけたポケモンのワザのダメージ+20",
     tool_retreat2: "どうぐ：にげるエネ-2（ふうせん等）",
     tool_hp100: "どうぐ：最大HP+100（ヒーローマント）",
+   tool_brave_bangle: "どうぐ：非ルールが相手exへ与えるダメージ+30（ブレイブバングル）",
+    tool_max_belt: "どうぐ：相手バトル場のexへ与えるダメージ+50（マキシマムベルト）",
+    stadium_prism_tower: "スタジアム：番に1回、手札のロケット団ポケモン1トラッシュ→2枚引く（プリズムタワー）",
+    stadium_rocket_factory: "スタジアム：この番ロケット団サポ使用済みなら番に1回2枚引く（ファクトリー）",
+    stadium_battle_colosseum: "スタジアム：お互いのベンチは相手ワザ・特性効果でダメカンがのらない",
+    stadium_festival: "スタジアム：お互いのエネ付きポケモンは特殊状態にならず回復（お祭り会場）",
+    rocket_receiver: "ロケット団のレシーバー（山札からロケット団サポ1枚手札へ）",
+    bug_catching_set: "むしとりセット（山札上7枚から草ポケモン・基本草エネ計2枚まで）",
+    secret_box: "シークレットボックス（手札3枚トラッシュ→グッズ・どうぐ・サポ・スタ各1枚）",
+    tool_scrapper: "ツールスクラッパー（お互いの場のどうぐを2枚までトラッシュ）",
+    sacred_ash: "せいなるはい（トラッシュからポケモン5枚まで山札へ戻す）",
+    rocket_athena: "ロケット団のアテナ（手札5枚／全員ロケット団なら8枚まで引く）",
+    rocket_apollo: "ロケット団のアポロ（お互い山札下に戻し自分5枚・相手3枚引く）",
+    rocket_giovanni: "ロケット団のサカキ（自分ロケット団入替＋相手ベンチ呼び出し）",
+    rocket_proton: "ロケット団のランス（山札からロケット団たね3枚までベンチへ）",
+    tarragon: "タラゴン（手札1枚トラッシュ＋トラッシュからポケモン・基本エネ計2枚）",
+    morty_conviction: "マツバの確信（手札1枚トラッシュ＋相手ベンチ数ぶん引く）",
+    kieran: "スグリ（自分バトル場入替 または この番相手ex・Vへダメージ+30）",
+    gladion_decisive: "グラジオの決戦（サイド1枚を手札に加えこのカードをサイドへ）",
+    roseanne_backup_v: "ジプソ（山札からポケモンVを2枚まで手札へ）",
     stadium_lock_colorless: "スタジアム：お互いの無色ポケモンの特性を無効化（監視塔）",
     stadium_levincia: "スタジアム：番に1回、トラッシュから基本雷エネ2枚まで手札へ（ハッコウシティ）",
     stadium_search_basic: "スタジアム：番に1回、たね1枚ベンチへ（ボウルタウン等）",
@@ -441,6 +461,10 @@ let drawSkipResolver = null;
   function guessTrainerEffect(name, category) {
     const n = norm(name);
     if (category === "stadium") {
+      if (n.includes("プリズムタワー")) return "stadium_prism_tower";
+      if (n.includes("ロケット団のファクトリー") || n.includes("ファクトリー")) return "stadium_rocket_factory";
+      if (n.includes("バトルコロシアム")) return "stadium_battle_colosseum";
+      if (n.includes("お祭り会場")) return "stadium_festival";
       if (n.includes("ロケット団の監視塔") || n.includes("監視塔")) return "stadium_lock_colorless";
       if (n.includes("ハッコウシティ")) return "stadium_levincia";
       if (n.includes("ボウルタウン") || n.includes("テーブルシティ")) return "stadium_search_basic";
@@ -450,6 +474,8 @@ let drawSkipResolver = null;
       return "none";
     }
    if (category === "tool") {
+     if (n.includes("ブレイブバングル")) return "tool_brave_bangle";
+      if (n.includes("マキシマムベルト")) return "tool_max_belt";
       if (n.includes("ヒーローマント")) return "tool_hp100";
       if (n.includes("ふうせん")) return "tool_retreat2";
       if (n.includes("おまもり") || n.includes("マント")) return "tool_hp30";
@@ -460,6 +486,20 @@ let drawSkipResolver = null;
     if (n.includes("ポケパッド")) return "pokepad";
     if (n.includes("ファイトゴング")) return "fight_gong";
     if (n.includes("パワープロテイン")) return "power_protein";
+    if (n.includes("ロケット団のレシーバー")) return "rocket_receiver";
+    if (n.includes("むしとりセット")) return "bug_catching_set";
+    if (n.includes("シークレットボックス")) return "secret_box";
+    if (n.includes("ツールスクラッパー")) return "tool_scrapper";
+    if (n.includes("せいなるはい")) return "sacred_ash";
+    if (n.includes("ロケット団のアテナ")) return "rocket_athena";
+    if (n.includes("ロケット団のアポロ")) return "rocket_apollo";
+    if (n.includes("ロケット団のサカキ")) return "rocket_giovanni";
+    if (n.includes("ロケット団のランス")) return "rocket_proton";
+    if (n.includes("タラゴン")) return "tarragon";
+    if (n.includes("マツバの確信")) return "morty_conviction";
+    if (n.includes("スグリ")) return "kieran";
+    if (n.includes("グラジオ")) return "gladion_decisive";
+    if (n.includes("ジプソ")) return "roseanne_backup_v";
     if (n.includes("ゼイユ")) return "carmine";
     if (n.includes("ジャッジマン")) return "judge";
     if (n.includes("リーリエの決心")) return "lillie_det";
@@ -705,6 +745,9 @@ let drawSkipResolver = null;
     if (slot.tool) {
       if (slot.tool.trainerEffect === "tool_hp100" || String(slot.tool.name || "").includes("ヒーローマント")) bonus += 100;
       else if (slot.tool.trainerEffect === "tool_hp30") bonus += 30;
+    }
+    if (slot.card.type === "草" && (slot.energies || []).some((e) => String(e.name || "").includes("グロウくさ") || String(e.name || "").includes("グロウ草"))) {
+      bonus += 20;
     }
     const stBonus = (G && G.stadium && G.stadium.trainerEffect === "stadium_hp30") ? 30 : 0;
     return base + bonus + stBonus;
@@ -1089,6 +1132,7 @@ function hasRockFightingProtection(slot) {
     G.retreatedThisTurn = false;
     G.stadiumUsedThisTurn = false;
     G.fightingBonusThisTurn = 0;
+    G.kieranDmgBonusThisTurn = 0;
     G.selectedHandUid = null;
     closeCardZoom();
     closeTrashModal();
@@ -1541,11 +1585,23 @@ function hasRockFightingProtection(slot) {
     if (dmg > 0 && atkSide.active.card.type === "闘" && (G.fightingBonusThisTurn || 0) > 0) {
       dmg += G.fightingBonusThisTurn;
     }
-
-if (dmg > 0) {
-      await playDamageHitEffect(defKey, dmg, weakText, sid);
-      if (!isSessionAlive(sid)) return;
+if (dmg > 0 && defSide.active && defSide.active.card) {
+      const defName = String(defSide.active.card.name || "");
+      const defIsEx = /(ex|EX)/.test(defName);
+      const defIsExOrV = /(ex|EX|V|VMAX|VSTAR)/.test(defName);
+      const atkIsRuleBox = (Number(atkSide.active.card.prizeCount) || 1) >= 2 || /(ex|EX|V|VMAX|VSTAR|GX|かがやく)/.test(String(atkSide.active.card.name || ""));
+      if (atkSide.active.tool) {
+        const tEff = atkSide.active.tool.trainerEffect || "";
+        const tName = String(atkSide.active.tool.name || "");
+        if (defIsEx && !atkIsRuleBox && (tEff === "tool_brave_bangle" || tName.includes("ブレイブバングル"))) dmg += 30;
+        if (defIsEx && (tEff === "tool_max_belt" || tName.includes("マキシマムベルト"))) dmg += 50;
+      }
+      if (defIsExOrV && (G.kieranDmgBonusThisTurn || 0) > 0) {
+        dmg += G.kieranDmgBonusThisTurn;
+      }
     }
+let weakText = "";
+    if (dmg > 0 && defSide.active.card.weakness && atkSide.active.card.type === defSide.active.card.weakness) {
 
     // はどうづき：トラッシュの基本闘エネルギーを3枚までベンチポケモンにつける
     if (String(atk.name || "").includes("はどうづき")) {
@@ -1713,11 +1769,14 @@ if (dmg > 0) {
     const maxHp = defSide.active ? getMaxHp(defSide.active) : 0;
     if (defSide.active && defSide.active.damage >= maxHp) {
       const koSlot = defSide.active;
-      const prizeTake = Number(koSlot.card.prizeCount) || 1;
-      defSide.discard.push(...koSlot.stack, ...koSlot.energies);
-      if (koSlot.tool) defSide.discard.push(koSlot.tool);
-      defSide.active = null;
-
+     let prizeTake = Number(koSlot.card.prizeCount) || 1;
+      const hasLegacy = (koSlot.energies || []).some((e) => String(e.name || "").includes("レガシー"));
+      const legacyFlag = defKey === "player" ? "playerLegacyUsed" : "aiLegacyUsed";
+      if (hasLegacy && !G[legacyFlag]) {
+        prizeTake = Math.max(0, prizeTake - 1);
+        G[legacyFlag] = true;
+        addLog(`🌈 レガシーエネルギーの効果で、相手がとるサイドが1枚少なくなった！`, "important");
+      }
       const taken = [];
       for (let i = 0; i < prizeTake && atkSide.prizes.length > 0; i++) {
         const pr = atkSide.prizes.shift();
@@ -4348,7 +4407,7 @@ function openSelectZoom(items, idx) {
       };
    } else if (zoomState.mode === "stadium") {
       const stEff = card.trainerEffect || "none";
-     const isPassive = ["stadium_hp30", "stadium_dmg20", "stadium_retreat_minus1", "stadium_lock_colorless"].includes(stEff);
+     const isPassive = ["stadium_hp30", "stadium_dmg20", "stadium_retreat_minus1", "stadium_battle_colosseum", "stadium_festival"].includes(stEff);
       const canUseNow = G.phase === "play" && G.activeSide === "player" && !aiBusy && !G.stadiumUsedThisTurn;
       if (isPassive) {
         actionsEl.innerHTML = `
