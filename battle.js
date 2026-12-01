@@ -2763,6 +2763,9 @@ const swMode = getAttackSwitchOpponentMode(atk);
               pickedTarget = cands[0];
               break;
             }
+            // 新グッズ（ポケパッド・ファイトゴング・つりざおMAX）を使用
+      await runAiExtraGoods(sid);
+      if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
           } else {
             // その他のどうぐ：バトル場優先、埋まっていればエネが多いベンチへ
             const actFree = freeSlots.find((x) => x.isAct);
@@ -2881,9 +2884,12 @@ const swMode = getAttackSwitchOpponentMode(atk);
       }
 
       // ★5.5 にげる判断（ふうせん・スタジアム込みで交代を検討）
-      await tryAiRetreat(sid);
-      if (!isSessionAlive(sid) || G.phase !== "play") return;
+     await tryAiRetreat(sid);
+      if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
 
+      // 闘ポケモンが攻撃する直前にパワープロテインを使用
+      await runAiPowerProtein(sid);
+      if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
       // 6. ワザ実行（ねむり・マヒ時はスキップ）
       const aiCanAttackState = !(ai.active && ai.active.status && (ai.active.status.special === "asleep" || ai.active.status.special === "paralyzed"));
       if (isSessionAlive(sid) && G.phase === "play" && ai.active && aiCanAttackState && !(G.turn === 1 && G.firstSide === "ai")) {
@@ -3519,27 +3525,121 @@ function useStadiumEffect(sideKey) {
     if (!G || G.phase !== "play" || G.activeSide !== "ai") return;
     const alive = () => (sid == null || typeof isSessionAlive !== "function" || isSessionAlive(sid)) && G && G.phase === "play";
     const side = G.ai;
-    const slotEntries = [
-      side.active ? { slot: side.active, sel: "#btlAiActive .btl-pkm-card" } : null,
-      ...side.bench.map((b, idx) => ({ slot: b, sel: `[data-ai-bench="${idx}"] .btl-pkm-card` }))
-    ].filter(Boolean);
+    const lockColorless = !!(G.stadium && (G.stadium.trainerEffect === "stadium_lock_colorless" || String(G.stadium.name || "").includes("ロケット団の監視塔")));
+    const abPrio = (sl) => {
+      const t = sl && sl.card ? sl.card.abilityType : "";
+      if (t === "iono_attach_hand_lightning") return 0; // エネ加速を最優先（タイカイデン連携用）
+      if (t === "luna_cycle" || t === "flash_draw6") return 1;
+      return 2;
+    };
+    const slots = [side.active, ...side.bench].filter(Boolean).sort((a, b) => abPrio(a) - abPrio(b));
 
-    for (const entry of slotEntries) {
+    for (const slot of slots) {
       if (!alive()) return;
-      const slot = entry.slot;
       const card = slot.card;
       if (!card) continue;
       const abName = String(card.abilityName || "").trim();
       const eff = card.abilityType || "none";
       if (!abName || eff === "none") continue;
+      if (lockColorless && (card.type || "無色") === "無色") continue;
 
       const usedKey = `${G.turn}:${card.uid}`;
-      if (slot.abilityUsedKey === usedKey) continue;
+      if (eff !== "iono_attach_hand_lightning" && slot.abilityUsedKey === usedKey) continue;
 
       let cutin = null;
       let flashSel = entry.sel;
 
-      if (eff === "draw1" || eff === "draw2") {
+if (eff === "iono_attach_hand_lightning") {
+        const isBasicLight = (c) =>
+          c && c.category === "energy" &&
+          (c.type === "雷" || String(c.name || "").includes("雷")) &&
+          !String(c.name || "").includes("ボルト");
+        const ionoTargets = [side.active, ...side.bench].filter((sl) => sl && sl.card && String(sl.card.name || "").includes("ナンジャモ"));
+        if (ionoTargets.length > 0 && side.hand.some(isBasicLight)) {
+          let attached = 0;
+          let guard = 0;
+          while (guard++ < 20) {
+            const ene = side.hand.find(isBasicLight);
+            if (!ene) break;
+            // 優先順：①フラッシュドロー用のタイカイデン（雷エネ0） ②ワザのエネ不足 ③バトル場
+            const target =
+              ionoTargets.find((sl) => sl.card.abilityType === "flash_draw6" && !sl.energies.some(isBasicLight)) ||
+              ionoTargets.find((sl) => {
+                const maxCost = Math.max(0, ...(sl.card.attacks || []).map((a) => Number(a.cost) || 0));
+                return sl.energies.length < maxCost;
+              }) ||
+              (side.active && String(side.active.card.name || "").includes("ナンジャモ") ? side.active : null) ||
+              ionoTargets[0];
+            side.hand = side.hand.filter((x) => x.uid !== ene.uid);
+            target.energies.push(ene);
+            attached++;
+          }
+          if (attached > 0) {
+            addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で手札の基本雷エネ${attached}枚をナンジャモのポケモンにつけた！`, "trainer");
+            acted = true;
+          }
+        }
+      } else if (eff === "flash_draw6") {
+        const isBasicLight = (e) => (e.type === "雷" || String(e.name || "").includes("雷")) && !String(e.name || "").includes("ボルト");
+        const need = 6 - side.hand.length;
+        const eIdx = slot.energies.findIndex(isBasicLight);
+        const maxCost = Math.max(0, ...(card.attacks || []).map((a) => Number(a.cost) || 0));
+        // バトル場にいる場合は攻撃不能になるのを避け、ベンチ時または手札3枚以下・余剰エネ時のみ使用
+        const safeToDiscard = slot !== side.active || slot.energies.length > maxCost || side.hand.length <= 3;
+        if (need > 0 && side.deck.length > 0 && eIdx >= 0 && safeToDiscard) {
+          const [trashed] = slot.energies.splice(eIdx, 1);
+          side.discard.push(trashed);
+          const drawn = drawCards(side, need);
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で基本雷エネをトラッシュし${drawn.length}枚ドロー！`, "trainer");
+          acted = true;
+        }
+      } else if (eff === "luna_cycle") {
+        const hasSolrock = [side.active, ...side.bench].some((sl) => sl && sl.card && String(sl.card.name || "").includes("ソルロック"));
+        const isBasicFight = (c) =>
+          c && c.category === "energy" &&
+          (c.type === "闘" || String(c.name || "").includes("闘")) &&
+          !/(ロック|特殊)/.test(String(c.name || ""));
+        const ene = side.hand.find(isBasicFight);
+        if (hasSolrock && ene && side.deck.length > 0) {
+          side.hand = side.hand.filter((x) => x.uid !== ene.uid);
+          side.discard.push(ene);
+          const drawn = drawCards(side, 3);
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で基本闘エネをトラッシュし${drawn.length}枚ドロー！`, "trainer");
+          acted = true;
+        }
+      } else if (eff === "boss_switch") {
+        // 進化した番のみ発動（毎ターン発動を防ぐ）
+        if (slot.playedTurn === G.turn && G.player.bench.length > 0 && G.player.active) {
+          const aiAct = side.active;
+          const aiUsable = aiAct ? (aiAct.card.attacks || []).filter((a) => aiAct.energies.length >= (Number(a.cost) || 0)) : [];
+          const aiBestDmg = aiUsable.length > 0 ? Math.max(...aiUsable.map((a) => Number(a.damage) || 0)) : 0;
+          const scoreTarget = (sl) => {
+            const rem = getMaxHp(sl) - sl.damage;
+            const prize = Number(sl.card.prizeCount) || 1;
+            return (aiBestDmg > 0 && rem <= aiBestDmg ? 1000 : 0) + prize * 180 - rem;
+          };
+          let bestIdx = -1;
+          let bestScore = scoreTarget(G.player.active);
+          G.player.bench.forEach((b, idx) => {
+            const sc = scoreTarget(b);
+            if (sc > bestScore) { bestScore = sc; bestIdx = idx; }
+          });
+          if (bestIdx >= 0) {
+            const oldAct = G.player.active;
+            clearSlotStatus(oldAct);
+            const [picked] = G.player.bench.splice(bestIdx, 1);
+            G.player.bench.push(oldAct);
+            G.player.active = picked;
+            slot.abilityUsedKey = usedKey;
+            addLog(`🤖✨ 相手の${card.name}が特性「${abName}」であなたの${picked.card.name}をバトル場へ呼び出した！`, "trainer");
+            acted = true;
+          }
+        }
+      } else if (eff === "draw1" || eff === "draw2") {
+      
+      else if (eff === "draw1" || eff === "draw2") {
         if (side.deck.length > 0) {
           const cnt = eff === "draw2" ? 2 : 1;
           const drawn = drawCards(side, cnt);
@@ -3825,6 +3925,86 @@ function useStadiumEffect(sideKey) {
       accent: "ai",
       duration: 1450
     }, sid);
+  }
+  /* AI側：新グッズ3種（ポケパッド・ファイトゴング・つりざおMAX）の自動使用 */
+  async function runAiExtraGoods(sid) {
+    if (!G || G.phase !== "play" || G.activeSide !== "ai") return;
+    const alive = () => (sid == null || typeof isSessionAlive !== "function" || isSessionAlive(sid)) && G && G.phase === "play";
+    const ai = G.ai;
+    const isBasicEne = (c) =>
+      c && c.category === "energy" && !/(ボルト|ロック|特殊|ジェット|ルミナス|ネオアッパー|レガシー|ミスト|ダブルターボ)/.test(String(c.name || ""));
+
+    let guard = 0;
+    while (alive() && guard++ < 8) {
+      const card = ai.hand.find((c) => {
+        if (c.category !== "goods") return false;
+        if (c.trainerEffect === "pokepad" || c.trainerEffect === "fight_gong") return true;
+        if (c.trainerEffect === "max_rod") {
+          const recCnt = ai.discard.filter((d) => d.category === "pokemon" || isBasicEne(d)).length;
+          const handDry = !ai.hand.some((h) => h.category === "pokemon" || h.category === "energy");
+          return recCnt >= 2 || (recCnt >= 1 && handDry);
+        }
+        return false;
+      });
+      if (!card) break;
+
+      const res = playTrainerCard("ai", card);
+      if (!res || !res.ok) break;
+      renderBattleArena();
+      if (typeof showActionCutin === "function") {
+        await showActionCutin({
+          badge: "🎒 AI：グッズ使用",
+          title: card.name,
+          detail: res.summary || card.effectText || "",
+          card: card,
+          accent: "trainer",
+          duration: 1350
+        }, sid);
+      } else {
+        await wait(pace(450));
+      }
+    }
+  }
+
+  /* AI側：ワザ直前のパワープロテイン自動使用（必要な枚数だけ消費・過剰なら温存） */
+  async function runAiPowerProtein(sid) {
+    if (!G || G.phase !== "play" || G.activeSide !== "ai") return;
+    const alive = () => (sid == null || typeof isSessionAlive !== "function" || isSessionAlive(sid)) && G && G.phase === "play";
+    const act = G.ai.active;
+    const oppAct = G.player.active;
+    if (!act || !oppAct || act.card.type !== "闘") return;
+
+    const usable = (act.card.attacks || []).filter((a) => act.energies.length >= (Number(a.cost) || 0) && (Number(a.damage) || 0) > 0);
+    if (usable.length === 0) return;
+
+    const bestBase = Math.max(...usable.map((a) => Number(a.damage) || 0));
+    const toolDmg = (act.tool && act.tool.trainerEffect === "tool_dmg20") ? 20 : 0;
+    const weakMult = (oppAct.card.weakness && oppAct.card.weakness === "闘") ? 2 : 1;
+    const oppRemHp = getMaxHp(oppAct) - oppAct.damage;
+
+    let guard = 0;
+    while (alive() && guard++ < 4) {
+      const curEst = (bestBase + toolDmg + (G.fightingBonusThisTurn || 0)) * weakMult;
+      if (curEst >= oppRemHp) break;
+      const prot = G.ai.hand.find((c) => c.category === "goods" && c.trainerEffect === "power_protein");
+      if (!prot) break;
+
+      const res = playTrainerCard("ai", prot);
+      if (!res || !res.ok) break;
+      renderBattleArena();
+      if (typeof showActionCutin === "function") {
+        await showActionCutin({
+          badge: "💪 AI：グッズ使用",
+          title: prot.name,
+          detail: res.summary || prot.effectText || "",
+          card: prot,
+          accent: "trainer",
+          duration: 1350
+        }, sid);
+      } else {
+        await wait(pace(450));
+      }
+    }
   }
 function openSelectZoom(items, idx) {
     if (!items || items.length === 0) return;
