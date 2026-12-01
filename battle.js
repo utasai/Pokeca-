@@ -2763,8 +2763,12 @@ const swMode = getAttackSwitchOpponentMode(atk);
               pickedTarget = cands[0];
               break;
             }
-            // 新グッズ（ポケパッド・ファイトゴング・つりざおMAX）を使用
+      // 新グッズ（ポケパッド・ファイトゴング・つりざおMAX）を使用
       await runAiExtraGoods(sid);
+      if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
+
+      // スタジアムを場に出す＆効果発動（ハッコウシティで回収したエネを直後の手貼り・エレキストリーマーで活用）
+      await runAiStadium(sid);
       if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
           } else {
             // その他のどうぐ：バトル場優先、埋まっていればエネが多いベンチへ
@@ -3998,6 +4002,165 @@ if (eff === "iono_attach_hand_lightning") {
           title: prot.name,
           detail: res.summary || prot.effectText || "",
           card: prot,
+          accent: "trainer",
+          duration: 1350
+        }, sid);
+      } else {
+        await wait(pace(450));
+      }
+    }
+  }
+  /* AI側：スタジアムを場に出す判断（1ターン1枚）＆場のスタジアム効果発動（1ターン1回） */
+  async function runAiStadium(sid) {
+    if (!G || G.phase !== "play" || G.activeSide !== "ai") return;
+    const alive = () => (sid == null || typeof isSessionAlive !== "function" || isSessionAlive(sid)) && G && G.phase === "play";
+    const ai = G.ai;
+    const isBasicLight = (c) =>
+      c && c.category === "energy" &&
+      (c.type === "雷" || String(c.name || "").includes("雷")) &&
+      !String(c.name || "").includes("ボルト");
+
+    // 1. 手札からスタジアムを場に出す（1ターン1枚・場と同名は不可）
+    if (G.aiStadiumPlayedTurn !== G.turn) {
+      const handSts = ai.hand.filter((c) => c.category === "stadium" && (!G.stadium || G.stadium.name !== c.name));
+      if (handSts.length > 0) {
+        const aiBoard = [ai.active, ...ai.bench].filter(Boolean);
+        const plBoard = [G.player.active, ...G.player.bench].filter(Boolean);
+        const discardLightCnt = ai.discard.filter(isBasicLight).length;
+        const hasLightPoke = aiBoard.some((sl) => sl.card && sl.card.type === "雷");
+        const aiHasColorlessAb = aiBoard.some((sl) => sl.card && (sl.card.type || "無色") === "無色" && String(sl.card.abilityName || "").trim());
+        const plHasColorless = plBoard.some((sl) => sl.card && (sl.card.type || "無色") === "無色");
+        const plHasColorlessAb = plBoard.some((sl) => sl.card && (sl.card.type || "無色") === "無色" && String(sl.card.abilityName || "").trim());
+
+        let bestSt = null;
+        let bestScore = 0;
+        for (const st of handSts) {
+          const eff = st.trainerEffect || "none";
+          let score = 0;
+          if (eff === "stadium_levincia" || String(st.name || "").includes("ハッコウシティ")) {
+            if (discardLightCnt >= 1) score = 100 + discardLightCnt * 20;
+            else if (!G.stadium && hasLightPoke) score = 40;
+          } else if (eff === "stadium_lock_colorless" || String(st.name || "").includes("監視塔")) {
+            if (!aiHasColorlessAb) {
+              if (plHasColorlessAb) score = 95;
+              else if (plHasColorless) score = 60;
+              else if (G.stadium && G.stadium.trainerEffect !== "stadium_lock_colorless") score = 35;
+              else if (!G.stadium) score = 20;
+            }
+          } else if (eff === "stadium_search_basic") {
+            if (ai.bench.length < 5 && ai.deck.some((c) => c.category === "pokemon" && (c.stage || "たね") === "たね")) score = 75;
+          } else if (eff === "stadium_draw1") {
+            if (ai.deck.length > 0) score = 65;
+          } else if (eff === "stadium_heal30") {
+            if (ai.active && ai.active.damage > 0) score = 55;
+          } else if (eff === "stadium_energy_hand") {
+            if (ai.deck.some((c) => c.category === "energy")) score = 70;
+          } else if (!G.stadium) {
+            score = 25;
+          }
+
+          // すでにハッコウシティが出ていて今から雷エネ回収できる場合は、別スタジアムで上書きしない
+          if (G.stadium && (G.stadium.trainerEffect === "stadium_levincia" || String(G.stadium.name || "").includes("ハッコウシティ")) && !G.stadiumUsedThisTurn && discardLightCnt >= 1) {
+            score = 0;
+          }
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestSt = st;
+          }
+        }
+
+        if (bestSt && alive()) {
+          const res = playTrainerCard("ai", bestSt);
+          if (res && res.ok) {
+            G.aiStadiumPlayedTurn = G.turn;
+            renderBattleArena();
+            if (typeof showActionCutin === "function") {
+              await showActionCutin({
+                badge: "🏟️ AI：スタジアム",
+                title: bestSt.name,
+                detail: res.summary || bestSt.effectText || "スタジアムを場に出した",
+                card: bestSt,
+                accent: "trainer",
+                duration: 1350
+              }, sid);
+            } else {
+              await wait(pace(450));
+            }
+          }
+        }
+      }
+    }
+
+    if (!alive() || !G.stadium || G.stadiumUsedThisTurn) return;
+
+    // 2. 場に出ているスタジアムの効果を発動（1ターン1回）
+    const st = G.stadium;
+    const eff = st.trainerEffect || "none";
+    let usedDetail = "";
+
+    if (eff === "stadium_levincia" || String(st.name || "").includes("ハッコウシティ")) {
+      const picked = [];
+      for (let i = 0; i < 2; i++) {
+        const ene = ai.discard.find(isBasicLight);
+        if (!ene) break;
+        ai.discard = ai.discard.filter((x) => x.uid !== ene.uid);
+        ai.hand.push(ene);
+        picked.push(ene);
+      }
+      if (picked.length > 0) {
+        G.stadiumUsedThisTurn = true;
+        usedDetail = `トラッシュから基本雷エネルギーを${picked.length}枚手札に加えた`;
+        addLog(`🤖🏟️ 相手がスタジアム「${st.name}」の効果で基本雷エネルギーを${picked.length}枚手札に加えた！`, "trainer");
+      }
+    } else if (eff === "stadium_draw1") {
+      if (ai.deck.length > 0) {
+        drawCards(ai, 1);
+        G.stadiumUsedThisTurn = true;
+        usedDetail = "山札から1枚ドロー";
+        addLog(`🤖🏟️ 相手がスタジアム「${st.name}」の効果で1枚ドロー！`, "trainer");
+      }
+    } else if (eff === "stadium_heal30") {
+      if (ai.active && ai.active.damage > 0) {
+        ai.active.damage = Math.max(0, ai.active.damage - 30);
+        G.stadiumUsedThisTurn = true;
+        usedDetail = `${ai.active.card.name}のHPを30回復`;
+        addLog(`🤖🏟️ 相手がスタジアム「${st.name}」の効果で${ai.active.card.name}のHPを30回復！`, "trainer");
+      }
+    } else if (eff === "stadium_search_basic") {
+      if (ai.bench.length < 5) {
+        const basics = ai.deck.filter((c) => c.category === "pokemon" && (c.stage || "たね") === "たね");
+        if (basics.length > 0) {
+          basics.sort((a, b) => (Number(b.hp) || 0) - (Number(a.hp) || 0));
+          const chosen = basics[0];
+          ai.deck = ai.deck.filter((x) => x.uid !== chosen.uid);
+          ai.bench.push(createPokemonSlot(chosen, G.turn));
+          shuffle(ai.deck);
+          G.stadiumUsedThisTurn = true;
+          usedDetail = `${chosen.name}をベンチに出した`;
+          addLog(`🤖🏟️ 相手がスタジアム「${st.name}」の効果で${chosen.name}をベンチに出した！`, "trainer");
+        }
+      }
+    } else if (eff === "stadium_energy_hand") {
+      const ene = ai.deck.find((c) => c.category === "energy");
+      if (ene) {
+        ai.deck = ai.deck.filter((x) => x.uid !== ene.uid);
+        ai.hand.push(ene);
+        shuffle(ai.deck);
+        G.stadiumUsedThisTurn = true;
+        usedDetail = `${ene.name}を手札に加えた`;
+        addLog(`🤖🏟️ 相手がスタジアム「${st.name}」の効果で${ene.name}を手札に加えた！`, "trainer");
+      }
+    }
+
+    if (usedDetail && alive()) {
+      renderBattleArena();
+      if (typeof showActionCutin === "function") {
+        await showActionCutin({
+          badge: "🏟️ AI：スタジアム効果",
+          title: st.name,
+          detail: usedDetail,
+          card: st,
           accent: "trainer",
           duration: 1350
         }, sid);
