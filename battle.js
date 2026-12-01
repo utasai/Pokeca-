@@ -45,6 +45,7 @@
     max_rod: "つりざおMAX（トラッシュからポケモン/基本エネ計5枚まで手札へ）",
     pokepad: "ポケパッド（山札から非ルールポケモン1枚手札へ）",
     fight_gong: "ファイトゴング（山札から闘たね/基本闘エネ1枚手札へ）",
+   power_protein: "パワープロテイン（この番、闘ポケモンのワザダメージ+30）",
     energy_switch: "エネルギーつけかえ（場のエネ1個を別ポケモンへ）",
     energy_retrieval: "エネルギー回収（トラッシュからエネ2枚手札へ）",
     pal_pad: "ともだちてちょう（トラッシュからサポ2枚山札へ）",
@@ -458,6 +459,7 @@ let drawSkipResolver = null;
     if (n.includes("つりざおmax") || n.includes("つりざおMAX")) return "max_rod";
     if (n.includes("ポケパッド")) return "pokepad";
     if (n.includes("ファイトゴング")) return "fight_gong";
+    if (n.includes("パワープロテイン")) return "power_protein";
     if (n.includes("ゼイユ")) return "carmine";
     if (n.includes("ジャッジマン")) return "judge";
     if (n.includes("リーリエの決心")) return "lillie_det";
@@ -716,6 +718,15 @@ let drawSkipResolver = null;
     }
     return Math.max(0, cost);
   }
+
+function hasRockFightingProtection(slot) {
+    if (!slot || !slot.card || slot.card.type !== "闘") return false;
+    return (slot.energies || []).some((e) => {
+      const n = String(e.name || "");
+      return n.includes("ロック闘") || n.includes("ロックとう");
+    });
+  }
+  
   function canEvolveOnto(evoCard, targetSlot, currentTurn) {
     if (!evoCard || evoCard.category !== "pokemon" || !targetSlot) return false;
     if (currentTurn <= 2) return false;
@@ -1077,6 +1088,7 @@ let drawSkipResolver = null;
     G.supporterUsedThisTurn = false;
     G.retreatedThisTurn = false;
     G.stadiumUsedThisTurn = false;
+    G.fightingBonusThisTurn = 0;
     G.selectedHandUid = null;
     closeCardZoom();
     closeTrashModal();
@@ -1511,12 +1523,91 @@ let drawSkipResolver = null;
     }
 
     let dmg = Number(atk.damage) || 0;
-    if (atk.name === "バーニングダーク") {
+   if (atk.name === "バーニングダーク") {
       const oppTaken = Math.max(0, 6 - defSide.prizes.length);
       dmg += oppTaken * 30;
     }
-    if (atkSide.active.tool && atkSide.active.tool.trainerEffect === "tool_dmg20" && dmg > 0) dmg += 20;
 
+    // チェインボルト：場の「ナンジャモのポケモン」全員の雷エネ数 × +20
+    if (String(atk.name || "").includes("チェインボルト")) {
+      const ionoSlots = [atkSide.active, ...atkSide.bench].filter((sl) => sl && sl.card && String(sl.card.name || "").includes("ナンジャモ"));
+      const ionoLightCnt = ionoSlots.reduce((sum, sl) => {
+        return sum + (sl.energies || []).filter((e) => e.type === "雷" || String(e.name || "").includes("雷") || String(e.name || "").includes("ボルト")).length;
+      }, 0);
+      dmg += ionoLightCnt * 20;
+    }
+
+    // パワープロテイン：この番の闘ポケモンのダメージ +30×使用枚数
+    if (dmg > 0 && atkSide.active.card.type === "闘" && (G.fightingBonusThisTurn || 0) > 0) {
+      dmg += G.fightingBonusThisTurn;
+    }
+
+if (dmg > 0) {
+      await playDamageHitEffect(defKey, dmg, weakText, sid);
+      if (!isSessionAlive(sid)) return;
+    }
+
+    // はどうづき：トラッシュの基本闘エネルギーを3枚までベンチポケモンにつける
+    if (String(atk.name || "").includes("はどうづき")) {
+      const isBasicFight = (c) =>
+        c && c.category === "energy" &&
+        (c.type === "闘" || String(c.name || "").includes("闘")) &&
+        !/(ロック|特殊|ジェット|ルミナス|ネオアッパー|レガシー|ミスト|ダブルターボ)/.test(String(c.name || ""));
+      if (atkSide.bench.length > 0 && atkSide.discard.some(isBasicFight)) {
+        if (attackerKey === "ai") {
+          let attached = 0;
+          for (let i = 0; i < 3; i++) {
+            const ene = atkSide.discard.find(isBasicFight);
+            if (!ene) break;
+            const target = [...atkSide.bench].sort((a, b) => (getMaxHp(b) - b.damage) - (getMaxHp(a) - a.damage))[0];
+            if (!target) break;
+            atkSide.discard = atkSide.discard.filter((x) => x.uid !== ene.uid);
+            target.energies.push(ene);
+            attached++;
+          }
+          if (attached > 0) {
+            addLog(`✊ AIは「はどうづき」の効果でトラッシュの基本闘エネ${attached}枚をベンチにつけた！`, "trainer");
+            renderBattleArena();
+            await wait(pace(450));
+          }
+        } else {
+          await new Promise((resolve) => {
+            const attachNext = (count) => {
+              const remain = atkSide.discard.filter(isBasicFight);
+              if (count >= 3 || remain.length === 0) {
+                resolve();
+                return;
+              }
+              const opts = [
+                {
+                  label: count === 0 ? "⏭️ つけずに進む" : `✅ ${count}枚つけて完了`,
+                  onPick: () => resolve()
+                },
+                ...atkSide.bench.map((b) => ({
+                  label: `✊ ${b.card.name}につける（現在エネ${b.energies.length}）`,
+                  photoUrl: b.card.photoUrl,
+                  card: b.card,
+                  onPick: () => {
+                    const ene = atkSide.discard.find(isBasicFight);
+                    if (ene) {
+                      atkSide.discard = atkSide.discard.filter((x) => x.uid !== ene.uid);
+                      b.energies.push(ene);
+                      addLog(`✊ 「はどうづき」で${b.card.name}に${ene.name}をつけた（${count + 1}/3）！`, "trainer");
+                      renderBattleArena();
+                    }
+                    attachNext(count + 1);
+                  }
+                }))
+              ];
+              openSelectModal(`✊ はどうづき（${count}/3枚・残り基本闘エネ${remain.length}枚）`, "基本闘エネルギーをつけるベンチポケモンを選択", opts, false);
+            };
+            attachNext(0);
+          });
+        }
+        if (!isSessionAlive(sid)) return;
+      }
+    }
+    
     let weakText = "";
     if (dmg > 0 && defSide.active.card.weakness && atkSide.active.card.type === defSide.active.card.weakness) {
       dmg *= 2;
@@ -1537,12 +1628,84 @@ let drawSkipResolver = null;
     addLog(`💥 ${atkSide.name}の${atkSide.active.card.name}の「${atk.name}」！ ${dmg}ダメージ${weakText}`, "attack");
     renderBattleArena();
 
-    if (dmg > 0) {
+   if (dmg > 0) {
       await playDamageHitEffect(defKey, dmg, weakText, sid);
       if (!isSessionAlive(sid)) return;
     }
 
-    if (attackerKey === "player" && (forceManualEffect || needsManualAttackEffect(atk))) {
+    // ロックとうエネルギー判定（ついている闘ポケモンは相手のワザの効果を受けない）
+    const defRockProtected = typeof hasRockFightingProtection === "function" && hasRockFightingProtection(defSide.active);
+    if (defRockProtected && (atk.effect || forceManualEffect)) {
+      addLog(`🪨 ${defSide.name}の${defSide.active.card.name}はロックとうエネルギーの効果で相手のワザの効果を受けない！（ダメージは通る）`, "info");
+      if (attackerKey === "player") {
+        toast(`🪨 相手の${defSide.active.card.name}はロックとうエネルギーでワザ効果無効（自分の場への効果のみ適用可）`);
+      }
+    }
+
+    // はどうづき：トラッシュの基本闘エネルギーを3枚までベンチポケモンにつける（自分の場への効果）
+    if (String(atk.name || "").includes("はどうづき")) {
+      const isBasicFight = (c) =>
+        c && c.category === "energy" &&
+        (c.type === "闘" || String(c.name || "").includes("闘")) &&
+        !/(ロック|特殊|ジェット|ルミナス|ネオアッパー|レガシー|ミスト|ダブルターボ)/.test(String(c.name || ""));
+      if (atkSide.bench.length > 0 && atkSide.discard.some(isBasicFight)) {
+        if (attackerKey === "ai") {
+          let attached = 0;
+          for (let i = 0; i < 3; i++) {
+            const ene = atkSide.discard.find(isBasicFight);
+            if (!ene) break;
+            const target = [...atkSide.bench].sort((a, b) => (getMaxHp(b) - b.damage) - (getMaxHp(a) - a.damage))[0];
+            if (!target) break;
+            atkSide.discard = atkSide.discard.filter((x) => x.uid !== ene.uid);
+            target.energies.push(ene);
+            attached++;
+          }
+          if (attached > 0) {
+            addLog(`✊ AIは「はどうづき」の効果でトラッシュの基本闘エネ${attached}枚をベンチにつけた！`, "trainer");
+            renderBattleArena();
+            await wait(pace(450));
+          }
+        } else {
+          await new Promise((resolve) => {
+            const attachNext = (count) => {
+              const remain = atkSide.discard.filter(isBasicFight);
+              if (count >= 3 || remain.length === 0) {
+                resolve();
+                return;
+              }
+              const opts = [
+                {
+                  label: count === 0 ? "⏭️ つけずに進む" : `✅ ${count}枚つけて完了`,
+                  onPick: () => resolve()
+                },
+                ...atkSide.bench.map((b) => ({
+                  label: `✊ ${b.card.name}につける（現在エネ${b.energies.length}）`,
+                  photoUrl: b.card.photoUrl,
+                  card: b.card,
+                  onPick: () => {
+                    const ene = atkSide.discard.find(isBasicFight);
+                    if (ene) {
+                      atkSide.discard = atkSide.discard.filter((x) => x.uid !== ene.uid);
+                      b.energies.push(ene);
+                      addLog(`✊ 「はどうづき」で${b.card.name}に${ene.name}をつけた（${count + 1}/3）！`, "trainer");
+                      renderBattleArena();
+                    }
+                    attachNext(count + 1);
+                  }
+                }))
+              ];
+              openSelectModal(`✊ はどうづき（${count}/3枚・残り基本闘エネ${remain.length}枚）`, "基本闘エネルギーをつけるベンチポケモンを選択", opts, false);
+            };
+            attachNext(0);
+          });
+        }
+        if (!isSessionAlive(sid)) return;
+      }
+    }
+
+    // 自動対応済みの専用ワザは、手動モードONでない限り手動メニューを重複表示しない
+    const isAutoHandledAtk = String(atk.name || "").includes("はどうづき") || String(atk.name || "").includes("チェインボルト");
+    if (attackerKey === "player" && (forceManualEffect || (!isAutoHandledAtk && needsManualAttackEffect(atk)))) {
       await openManualAttackEffectLoop(atk, sid);
       if (!isSessionAlive(sid) || G.phase === "over") return;
     }
@@ -1937,6 +2100,15 @@ const swMode = getAttackSwitchOpponentMode(atk);
         })), true);
         return { ok: true, summary: "" };
       }
+    }
+
+// 10. パワープロテイン（この番、闘ポケモンのワザダメージ+30・重複可）
+    if (eff === "power_protein") {
+      consumeCard();
+      G.fightingBonusThisTurn = (G.fightingBonusThisTurn || 0) + 30;
+      addLog(`💪 ${side.name}が「${card.name}」を使用！この番、闘ポケモンのワザダメージが+${G.fightingBonusThisTurn}される！`, "trainer");
+      if (onDone) onDone();
+      return { ok: true, summary: `この番、闘ポケモンのダメージ+${G.fightingBonusThisTurn}` };
     }
     
     if (eff === "rare_candy") {
