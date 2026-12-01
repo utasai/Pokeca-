@@ -36,17 +36,26 @@
     confused: { label: "💫こんらん", bg: "#db2777" }
   };
 
-  const TRAINER_EFFECT_LABELS = {
+ const TRAINER_EFFECT_LABELS = {
     none: "汎用 / 手動処理",
     rare_candy: "ふしぎなアメ（たね→2進化へ直接進化）",
     arven: "ペパー（山札からグッズ1枚＋どうぐ1枚）",
     recover_discard: "夜のタンカ（トラッシュからポケモン/エネ1枚手札へ）",
     super_rod: "すごいつりざお（トラッシュから計3枚まで山札へ）",
+    max_rod: "つりざおMAX（トラッシュからポケモン/基本エネ計5枚まで手札へ）",
+    pokepad: "ポケパッド（山札から非ルールポケモン1枚手札へ）",
+    fight_gong: "ファイトゴング（山札から闘たね/基本闘エネ1枚手札へ）",
     energy_switch: "エネルギーつけかえ（場のエネ1個を別ポケモンへ）",
     energy_retrieval: "エネルギー回収（トラッシュからエネ2枚手札へ）",
     pal_pad: "ともだちてちょう（トラッシュからサポ2枚山札へ）",
     draw7_discard: "博士の研究（手札すべてトラッシュし7枚引く）",
+    carmine: "ゼイユ（手札すべてトラッシュし5枚引く・先攻1ターン目可）",
     iono: "ナンジャモ（お互い山札下に戻しサイド枚数引く）",
+    judge: "ジャッジマン（お互い手札を山札に戻し4枚引く）",
+    lillie_det: "リーリエの決心（手札を山札に戻し6枚引く・残りサイド6枚なら8枚）",
+    canari: "カナリィ（手札1枚トラッシュ→山札から雷ポケモン4枚まで手札へ）",
+    lana_aid: "スイレンのお世話（トラッシュから非ルールポケモン/基本エネ計3枚手札へ）",
+    wally_comp: "ミツルの思いやり（メガシンカexのHP全回復＋エネすべて手札へ）",
     draw3: "山札から3枚引く",
     search_basic: "ネストボール（山札からたね1枚ベンチへ）",
     search_poffin: "なかよしポフィン（HP70以下のたね2枚ベンチへ）",
@@ -55,11 +64,12 @@
     boss: "ボスの指令（相手のベンチとバトル場を入替）",
     switch: "ポケモンいれかえ（自分のバトル場とベンチを入替）",
     heal30: "きずぐすり（自分のポケモンのHPを30回復）",
-   tool_hp30: "どうぐ：つけたポケモンの最大HP+30",
+    tool_hp30: "どうぐ：つけたポケモンの最大HP+30",
     tool_dmg20: "どうぐ：つけたポケモンのワザのダメージ+20",
     tool_retreat2: "どうぐ：にげるエネ-2（ふうせん等）",
     tool_hp100: "どうぐ：最大HP+100（ヒーローマント）",
     stadium_lock_colorless: "スタジアム：お互いの無色ポケモンの特性を無効化（監視塔）",
+    stadium_levincia: "スタジアム：番に1回、トラッシュから基本雷エネ2枚まで手札へ（ハッコウシティ）",
     stadium_search_basic: "スタジアム：番に1回、たね1枚ベンチへ（ボウルタウン等）",
     stadium_draw1: "スタジアム：番に1回、山札を1枚引く",
     stadium_heal30: "スタジアム：番に1回、バトル場HPを30回復",
@@ -431,6 +441,7 @@ let drawSkipResolver = null;
     const n = norm(name);
     if (category === "stadium") {
       if (n.includes("ロケット団の監視塔") || n.includes("監視塔")) return "stadium_lock_colorless";
+      if (n.includes("ハッコウシティ")) return "stadium_levincia";
       if (n.includes("ボウルタウン") || n.includes("テーブルシティ")) return "stadium_search_basic";
       if (n.includes("ビーチコート")) return "stadium_retreat_minus1";
       if (n.includes("エキサイトスタジアム") || n.includes("重力玉")) return "stadium_hp30";
@@ -444,6 +455,15 @@ let drawSkipResolver = null;
       if (n.includes("ベルト") || n.includes("ハチマキ") || n.includes("バンド")) return "tool_dmg20";
       return "tool_hp30";
     }
+    if (n.includes("つりざおmax") || n.includes("つりざおMAX")) return "max_rod";
+    if (n.includes("ポケパッド")) return "pokepad";
+    if (n.includes("ファイトゴング")) return "fight_gong";
+    if (n.includes("ゼイユ")) return "carmine";
+    if (n.includes("ジャッジマン")) return "judge";
+    if (n.includes("リーリエの決心")) return "lillie_det";
+    if (n.includes("カナリィ")) return "canari";
+    if (n.includes("スイレンのお世話")) return "lana_aid";
+    if (n.includes("ミツルの思いやり")) return "wally_comp";
     if (n.includes("ふしぎなアメ")) return "rare_candy";
     if (n.includes("ペパー")) return "arven";
     if (n.includes("夜のタンカ") || n.includes("タンカ")) return "recover_discard";
@@ -1616,7 +1636,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
 
     if (card.category === "support") {
       if (G.supporterUsedThisTurn) { if (sideKey === "player") toast("サポートは1ターンに1枚までです"); return false; }
-      if (G.turn === 1 && sideKey === G.firstSide) { if (sideKey === "player") toast("先攻1ターン目はサポートを使えません"); return false; }
+      if (G.turn === 1 && sideKey === G.firstSide && card.trainerEffect !== "carmine") { if (sideKey === "player") toast("先攻1ターン目はサポートを使えません"); return false; }
     }
 
     const consumeCard = () => {
@@ -1637,6 +1657,288 @@ const swMode = getAttackSwitchOpponentMode(atk);
 
     const eff = card.trainerEffect || "none";
 
+// （グッズ3種・サポート6種）の共通判定＆実行処理
+    const isRuleBoxPokemon = (c) =>
+      c && c.category === "pokemon" && ((Number(c.prizeCount) || 1) >= 2 || /(ex|EX|VMAX|VSTAR|GX|かがやく)/.test(String(c.name || "")));
+    const isBasicEnergy = (c) =>
+      c && c.category === "energy" && !/(ボルト|ロック|特殊|ジェット|ルミナス|ネオアッパー|レガシー|ミスト|ダブルターボ)/.test(String(c.name || ""));
+    const isMegaPokemon = (c) =>
+      c && c.category === "pokemon" && (String(c.name || "").includes("メガ") || (Number(c.prizeCount) || 1) >= 3);
+
+    // 1. ゼイユ（手札すべてトラッシュ→5枚引く・先攻1ターン目可）
+    if (eff === "carmine") {
+      if (side.deck.length === 0) { if (sideKey === "player") toast("山札が0枚です"); return false; }
+      consumeCard();
+      const trashed = side.hand.slice();
+      side.hand = [];
+      side.discard.push(...trashed);
+      const drawn = drawCards(side, 5);
+      addLog(`🧑 ${side.name}が「${card.name}」で手札${trashed.length}枚をトラッシュし${drawn.length}枚ドロー！`, "trainer");
+      if (onDone) onDone();
+      return { ok: true, summary: `手札をすべてトラッシュし${drawn.length}枚ドロー` };
+    }
+
+    // 2. ジャッジマン（お互い手札を山札に戻して切り、4枚引く）
+    if (eff === "judge") {
+      consumeCard();
+      side.deck.push(...side.hand);
+      side.hand = [];
+      shuffle(side.deck);
+      opp.deck.push(...opp.hand);
+      opp.hand = [];
+      shuffle(opp.deck);
+      const dSelf = drawCards(side, 4);
+      const dOpp = drawCards(opp, 4);
+      addLog(`⚖️ ${side.name}が「${card.name}」を使用！お互い手札を山札に戻し、4枚ずつドロー（自${dSelf.length} / 相${dOpp.length}）！`, "trainer");
+      if (onDone) onDone();
+      return { ok: true, summary: `お互い手札を戻して4枚ずつドロー` };
+    }
+
+    // 3. リーリエの決心（手札を山札に戻して6枚引く・残りサイド6枚なら8枚）
+    if (eff === "lillie_det") {
+      consumeCard();
+      side.deck.push(...side.hand);
+      side.hand = [];
+      shuffle(side.deck);
+      const drawCnt = side.prizes.length === 6 ? 8 : 6;
+      const drawn = drawCards(side, drawCnt);
+      addLog(`🌟 ${side.name}が「${card.name}」で手札を山札に戻し${drawn.length}枚ドロー${drawCnt === 8 ? "（サイド6枚ボーナス！）" : ""}！`, "trainer");
+      if (onDone) onDone();
+      return { ok: true, summary: `手札を山札に戻し${drawn.length}枚ドロー` };
+    }
+
+    // 4. ポケパッド（山札からルールを持たないポケモン1枚を手札へ）
+    if (eff === "pokepad") {
+      const cands = side.deck.filter((c) => c.category === "pokemon" && !isRuleBoxPokemon(c));
+      if (cands.length === 0) { if (sideKey === "player") toast("山札にルールを持たないポケモンがいません"); return false; }
+      if (sideKey === "ai") {
+        const board = [side.active, ...side.bench].filter(Boolean);
+        const chosen = cands.find((c) => board.some((sl) => canEvolveOnto(c, sl, G.turn))) || cands[0];
+        consumeCard();
+        side.deck = side.deck.filter((x) => x.uid !== chosen.uid);
+        side.hand.push(chosen);
+        shuffle(side.deck);
+        addLog(`📱 AIが「${card.name}」で${chosen.name}を手札に加えた！`, "trainer");
+        if (onDone) onDone();
+        return { ok: true, summary: `${chosen.name}を手札に加えた` };
+      } else {
+        const uMap = new Map();
+        cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
+        openSelectModal(`📱 ${card.name}`, "山札から手札に加える非ルールポケモンを1枚選択", [...uMap.values()].map((c) => ({
+          label: `${c.name}（${c.stage || "たね"}・HP ${c.hp || 70}）`,
+          photoUrl: c.photoUrl,
+          card: c,
+          onPick: () => {
+            const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon" && !isRuleBoxPokemon(x));
+            if (real) {
+              consumeCard();
+              side.deck = side.deck.filter((x) => x.uid !== real.uid);
+              side.hand.push(real);
+              shuffle(side.deck);
+              if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], `📱 ${card.name}`);
+              addLog(`📱 「${card.name}」で${real.name}を手札に加えた！`, "trainer");
+              if (onDone) onDone();
+            }
+          }
+        })), true);
+        return { ok: true, summary: "" };
+      }
+    }
+
+    // 5. ファイトゴング（山札から闘たねポケモンまたは基本闘エネ1枚を手札へ）
+    if (eff === "fight_gong") {
+      const matchGong = (c) =>
+        (c.category === "pokemon" && (c.stage || "たね") === "たね" && c.type === "闘") ||
+        (isBasicEnergy(c) && (c.type === "闘" || String(c.name || "").includes("闘")));
+      const cands = side.deck.filter(matchGong);
+      if (cands.length === 0) { if (sideKey === "player") toast("山札に闘たねポケモン・基本闘エネルギーがありません"); return false; }
+      if (sideKey === "ai") {
+        const hasEne = side.hand.some((c) => c.category === "energy");
+        const chosen = (!hasEne ? cands.find((c) => c.category === "energy") : null) || cands.find((c) => c.category === "pokemon") || cands[0];
+        consumeCard();
+        side.deck = side.deck.filter((x) => x.uid !== chosen.uid);
+        side.hand.push(chosen);
+        shuffle(side.deck);
+        addLog(`🥊 AIが「${card.name}」で${chosen.name}を手札に加えた！`, "trainer");
+        if (onDone) onDone();
+        return { ok: true, summary: `${chosen.name}を手札に加えた` };
+      } else {
+        const uMap = new Map();
+        cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
+        openSelectModal(`🥊 ${card.name}`, "山札から闘たねポケモンまたは基本闘エネを1枚選択", [...uMap.values()].map((c) => ({
+          label: c.category === "pokemon" ? `${c.name}（闘・たね・HP ${c.hp || 70}）` : `✊ ${c.name}`,
+          photoUrl: c.photoUrl,
+          card: c,
+          onPick: () => {
+            const real = side.deck.find((x) => x.name === c.name && matchGong(x));
+            if (real) {
+              consumeCard();
+              side.deck = side.deck.filter((x) => x.uid !== real.uid);
+              side.hand.push(real);
+              shuffle(side.deck);
+              if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], `🥊 ${card.name}`);
+              addLog(`🥊 「${card.name}」で${real.name}を手札に加えた！`, "trainer");
+              if (onDone) onDone();
+            }
+          }
+        })), true);
+        return { ok: true, summary: "" };
+      }
+    }
+
+    // 6・7. つりざおMAX（計5枚まで）＆ スイレンのお世話（非ルール・基本エネ計3枚まで）
+    if (eff === "max_rod" || eff === "lana_aid") {
+      const isMaxRod = eff === "max_rod";
+      const maxPick = isMaxRod ? 5 : 3;
+      const matchTarget = (c) => isBasicEnergy(c) || (c.category === "pokemon" && (isMaxRod || !isRuleBoxPokemon(c)));
+      const cands = side.discard.filter(matchTarget);
+      if (cands.length === 0) {
+        if (sideKey === "player") toast(isMaxRod ? "トラッシュにポケモン・基本エネルギーがありません" : "トラッシュに非ルールポケモン・基本エネルギーがありません");
+        return false;
+      }
+
+      if (sideKey === "ai") {
+        const sorted = [...cands].sort((a, b) => (a.category === "pokemon" ? 0 : 1) - (b.category === "pokemon" ? 0 : 1));
+        const picked = sorted.slice(0, maxPick);
+        const pickedIds = new Set(picked.map((x) => x.uid));
+        consumeCard();
+        side.discard = side.discard.filter((x) => !pickedIds.has(x.uid));
+        side.hand.push(...picked);
+        addLog(`🎣 AIが「${card.name}」でトラッシュから${picked.length}枚を手札に加えた！`, "trainer");
+        if (onDone) onDone();
+        return { ok: true, summary: `トラッシュから${picked.length}枚を手札に加えた` };
+      } else {
+        const finishPick = (picked) => {
+          const pickedIds = new Set(picked.map((x) => x.uid));
+          consumeCard();
+          side.discard = side.discard.filter((x) => !pickedIds.has(x.uid));
+          side.hand.push(...picked);
+          if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase(picked, `🎣 ${card.name}（${picked.length}枚）`);
+          addLog(`🎣 「${card.name}」でトラッシュから${picked.map((x) => x.name).join("・")}を手札に加えた！`, "trainer");
+          if (onDone) onDone();
+        };
+        const pickNext = (picked) => {
+          const pickedIds = new Set(picked.map((x) => x.uid));
+          const remain = side.discard.filter((x) => matchTarget(x) && !pickedIds.has(x.uid));
+          if (picked.length >= maxPick || remain.length === 0) {
+            finishPick(picked);
+            return;
+          }
+          const opts = [];
+          if (picked.length > 0) {
+            opts.push({ label: `✅ 選んだ${picked.length}枚を手札に加えて確定`, onPick: () => finishPick(picked) });
+          }
+          remain.forEach((c) => {
+            opts.push({
+              label: c.category === "pokemon" ? `🐾 ${c.name}（${c.stage || "たね"}）` : `🔋 ${c.name}`,
+              photoUrl: c.photoUrl,
+              card: c,
+              onPick: () => pickNext([...picked, c])
+            });
+          });
+          openSelectModal(`🎣 ${card.name}（${picked.length}/${maxPick}枚選択中）`, `トラッシュから手札に戻すカードを選んでください（最大${maxPick}枚）`, opts, true);
+        };
+        pickNext([]);
+        return { ok: true, summary: "" };
+      }
+    }
+
+    // 8. カナリィ（手札1枚トラッシュ→山札から雷ポケモン4枚まで手札へ）
+    if (eff === "canari") {
+      const others = side.hand.filter((c) => c.uid !== card.uid);
+      if (others.length === 0) { if (sideKey === "player") toast("トラッシュする手札が他に1枚必要です"); return false; }
+      const lightPokes = side.deck.filter((c) => c.category === "pokemon" && c.type === "雷");
+      if (lightPokes.length === 0) { if (sideKey === "player") toast("山札に雷ポケモンがいません"); return false; }
+
+      if (sideKey === "ai") {
+        const discardOne = others[0];
+        const picked = lightPokes.slice(0, 4);
+        const pickedIds = new Set(picked.map((x) => x.uid));
+        consumeCard();
+        side.hand = side.hand.filter((x) => x.uid !== discardOne.uid);
+        side.discard.push(discardOne);
+        side.deck = side.deck.filter((x) => !pickedIds.has(x.uid));
+        side.hand.push(...picked);
+        shuffle(side.deck);
+        addLog(`⚡ AIが「${card.name}」で手札1枚をトラッシュし雷ポケモン${picked.length}枚を手札に加えた！`, "trainer");
+        if (onDone) onDone();
+        return { ok: true, summary: `雷ポケモン${picked.length}枚を手札に加えた` };
+      } else {
+        const finishCanari = (discardTarget, picked) => {
+          const pickedIds = new Set(picked.map((x) => x.uid));
+          consumeCard();
+          side.hand = side.hand.filter((x) => x.uid !== discardTarget.uid);
+          side.discard.push(discardTarget);
+          side.deck = side.deck.filter((x) => !pickedIds.has(x.uid));
+          side.hand.push(...picked);
+          shuffle(side.deck);
+          if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase(picked, `⚡ ${card.name}（${picked.length}枚）`);
+          addLog(`⚡ 「${card.name}」で${discardTarget.name}をトラッシュし、${picked.map((x) => x.name).join("・")}を手札に加えた！`, "trainer");
+          if (onDone) onDone();
+        };
+        const pickLight = (discardTarget, picked) => {
+          const pickedIds = new Set(picked.map((x) => x.uid));
+          const remain = side.deck.filter((x) => x.category === "pokemon" && x.type === "雷" && !pickedIds.has(x.uid));
+          if (picked.length >= 4 || remain.length === 0) {
+            finishCanari(discardTarget, picked);
+            return;
+          }
+          const opts = [];
+          if (picked.length > 0) {
+            opts.push({ label: `✅ 選んだ${picked.length}枚を手札に加えて確定`, onPick: () => finishCanari(discardTarget, picked) });
+          }
+          remain.forEach((c) => {
+            opts.push({
+              label: `⚡ ${c.name}（${c.stage || "たね"}・HP ${c.hp || 70}）`,
+              photoUrl: c.photoUrl,
+              card: c,
+              onPick: () => pickLight(discardTarget, [...picked, c])
+            });
+          });
+          openSelectModal(`⚡ ${card.name}（${picked.length}/4枚選択中）`, "山札から手札に加える雷ポケモンを選んでください（最大4枚）", opts, true);
+        };
+        openSelectModal(`⚡ ${card.name}（コスト選択）`, "最初にトラッシュする手札を1枚選んでください", others.map((c) => ({
+          label: `🗑️ ${c.name}`,
+          photoUrl: c.photoUrl,
+          card: c,
+          onPick: () => pickLight(c, [])
+        })), true);
+        return { ok: true, summary: "" };
+      }
+    }
+
+    // 9. ミツルの思いやり（メガシンカexのHP全回復＋ついているエネすべて手札へ）
+    if (eff === "wally_comp") {
+      const targets = [side.active, ...side.bench].filter((sl) => sl && isMegaPokemon(sl.card) && sl.damage > 0);
+      if (targets.length === 0) { if (sideKey === "player") toast("ダメージを受けているメガシンカポケモンが場にいません"); return false; }
+      const applyWally = (sl) => {
+        consumeCard();
+        const healed = sl.damage;
+        sl.damage = 0;
+        const retEnes = sl.energies.slice();
+        sl.energies = [];
+        side.hand.push(...retEnes);
+        if (sideKey === "player" && retEnes.length > 0 && typeof enqueuePlayerHandShowcase === "function") {
+          enqueuePlayerHandShowcase(retEnes, `💚 ${card.name}（エネ回収）`);
+        }
+        addLog(`💚 ${side.name}が「${card.name}」で${sl.card.name}のHPを全回復（-${healed}）し、エネ${retEnes.length}枚を手札に戻した！`, "trainer");
+        if (onDone) onDone();
+        return { ok: true, summary: `${sl.card.name}のHPを全回復（エネ${retEnes.length}枚手札へ）` };
+      };
+      if (sideKey === "ai") {
+        targets.sort((a, b) => b.damage - a.damage);
+        return applyWally(targets[0]);
+      } else {
+        openSelectModal(`💚 ${card.name}`, "HPを全回復するメガシンカポケモンを選択（エネはすべて手札へ戻ります）", targets.map((sl) => ({
+          label: `${sl === side.active ? "【バトル場】" : "【ベンチ】"}${sl.card.name}（HP ${getMaxHp(sl) - sl.damage}/${getMaxHp(sl)}・エネ${sl.energies.length}）`,
+          photoUrl: sl.card.photoUrl,
+          card: sl.card,
+          onPick: () => applyWally(sl)
+        })), true);
+        return { ok: true, summary: "" };
+      }
+    }
+    
     if (eff === "rare_candy") {
       if (G.turn <= 2) { if (sideKey === "player") toast("最初の自分の番はふしぎなアメを使えません"); return false; }
       const stage2Hand = side.hand.filter((c) => c.category === "pokemon" && c.stage === "2進化");
@@ -2218,16 +2520,32 @@ const swMode = getAttackSwitchOpponentMode(atk);
       await runAiAbilities(sid);
       if (!isSessionAlive(sid) || G.phase !== "play") return;
 
-      // 2. サポート使用
-      if (isSessionAlive(sid) && !(G.turn === 1 && G.firstSide === "ai") && !G.supporterUsedThisTurn) {
-        const arven = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "arven");
-        const boss = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "boss");
-        const drawSup = ai.hand.find((c) => c.category === "support" && ["draw7_discard", "iono", "draw3"].includes(c.trainerEffect));
+    // 2. サポート使用
+      if (isSessionAlive(sid) && !G.supporterUsedThisTurn) {
+        const isAiFirstT1 = G.turn === 1 && G.firstSide === "ai";
         let chosenSup = null;
-        if (arven && ai.deck.some((c) => c.category === "goods" || c.category === "tool")) chosenSup = arven;
-        else if (drawSup && ai.hand.length <= 4) chosenSup = drawSup;
-        else if (boss && G.player.bench.length > 0 && ai.active && ai.active.energies.length >= 1) chosenSup = boss;
-        else if (drawSup && ai.hand.length <= 6 && !ai.hand.some((c) => c.category === "energy")) chosenSup = drawSup;
+
+        if (isAiFirstT1) {
+          // 先攻1ターン目はゼイユのみ使用可
+          const carmine = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "carmine");
+          if (carmine && ai.deck.length >= 5) chosenSup = carmine;
+        } else {
+          const arven = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "arven");
+          const boss = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "boss");
+          const wally = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "wally_comp");
+          const canari = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "canari");
+          const lana = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "lana_aid");
+          const drawSup = ai.hand.find((c) => c.category === "support" && ["lillie_det", "draw7_discard", "iono", "judge", "carmine", "draw3"].includes(c.trainerEffect));
+
+          const hurtMega = [ai.active, ...ai.bench].some((sl) => sl && sl.damage >= 80 && String(sl.card.name || "").includes("メガ"));
+          if (wally && hurtMega) chosenSup = wally;
+          else if (arven && ai.deck.some((c) => c.category === "goods" || c.category === "tool")) chosenSup = arven;
+          else if (canari && ai.hand.length >= 2 && ai.deck.some((c) => c.category === "pokemon" && c.type === "雷")) chosenSup = canari;
+          else if (lana && ai.discard.some((c) => c.category === "energy" || (c.category === "pokemon" && (Number(c.prizeCount) || 1) === 1))) chosenSup = lana;
+          else if (drawSup && ai.hand.length <= 4) chosenSup = drawSup;
+          else if (boss && G.player.bench.length > 0 && ai.active && ai.active.energies.length >= 1) chosenSup = boss;
+          else if (drawSup && ai.hand.length <= 6 && !ai.hand.some((c) => c.category === "energy")) chosenSup = drawSup;
+        }
 
         if (chosenSup) {
           const res = playTrainerCard("ai", chosenSup);
@@ -2613,7 +2931,6 @@ function useStadiumEffect(sideKey) {
     }
 
     if (eff === "stadium_energy_hand") {
-      enqueuePlayerHandShowcase([real], "🏟️ スタジアムで手札へ！");
       const enes = side.deck.filter((c) => c.category === "energy");
       if (enes.length === 0) return toast("山札にエネルギーがありません");
       const uMap = new Map();
@@ -2629,6 +2946,7 @@ function useStadiumEffect(sideKey) {
             side.hand.push(real);
             shuffle(side.deck);
             G.stadiumUsedThisTurn = true;
+            if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], "🏟️ スタジアムで手札へ！");
             addLog(`🏟️ スタジアム「${st.name}」の効果で${real.name}を手札に加えた！`, "trainer");
             renderBattleArena();
           }
@@ -2656,6 +2974,34 @@ function useStadiumEffect(sideKey) {
       return;
     }
 
+    if (eff === "stadium_levincia") {
+      const enes = side.discard.filter((c) => c.category === "energy" && (c.type === "雷" || String(c.name || "").includes("雷")) && !String(c.name || "").includes("ボルト"));
+      if (enes.length === 0) return toast("トラッシュに基本雷エネルギーがありません");
+      const maxTake = Math.min(2, enes.length);
+      const takeEnes = (cnt) => {
+        const picked = [];
+        for (let i = 0; i < cnt; i++) {
+          const real = side.discard.find((c) => c.category === "energy" && (c.type === "雷" || String(c.name || "").includes("雷")) && !String(c.name || "").includes("ボルト"));
+          if (!real) break;
+          side.discard = side.discard.filter((x) => x.uid !== real.uid);
+          side.hand.push(real);
+          picked.push(real);
+        }
+        if (picked.length > 0) {
+          G.stadiumUsedThisTurn = true;
+          if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase(picked, `🏟️ ${st.name}（${picked.length}枚）`);
+          addLog(`🏟️ スタジアム「${st.name}」の効果で基本雷エネルギーを${picked.length}枚手札に加えた！`, "trainer");
+          renderBattleArena();
+        }
+      };
+      const opts = [];
+      if (maxTake >= 2) {
+        opts.push({ label: "⚡ 基本雷エネルギーを2枚手札に加える", photoUrl: enes[0].photoUrl, card: enes[0], onPick: () => takeEnes(2) });
+      }
+      opts.push({ label: "⚡ 基本雷エネルギーを1枚手札に加える", photoUrl: enes[0].photoUrl, card: enes[0], onPick: () => takeEnes(1) });
+      openSelectModal(`🏟️ ${st.name}`, `トラッシュの基本雷エネ：${enes.length}枚（最大2枚まで手札へ）`, opts, true);
+      return;
+    }
     // 未対応の特殊スタジアムは使用ログを残して手動補助メニューを開く
     G.stadiumUsedThisTurn = true;
     addLog(`🏟️ スタジアム「${st.name}」の効果を使用（手動メニューで反映）`, "trainer");
