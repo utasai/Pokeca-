@@ -58,6 +58,8 @@
    tool_hp30: "どうぐ：つけたポケモンの最大HP+30",
     tool_dmg20: "どうぐ：つけたポケモンのワザのダメージ+20",
     tool_retreat2: "どうぐ：にげるエネ-2（ふうせん等）",
+    tool_hp100: "どうぐ：最大HP+100（ヒーローマント）",
+    stadium_lock_colorless: "スタジアム：お互いの無色ポケモンの特性を無効化（監視塔）",
     stadium_search_basic: "スタジアム：番に1回、たね1枚ベンチへ（ボウルタウン等）",
     stadium_draw1: "スタジアム：番に1回、山札を1枚引く",
     stadium_heal30: "スタジアム：番に1回、バトル場HPを30回復",
@@ -428,13 +430,15 @@ let drawSkipResolver = null;
   function guessTrainerEffect(name, category) {
     const n = norm(name);
     if (category === "stadium") {
+      if (n.includes("ロケット団の監視塔") || n.includes("監視塔")) return "stadium_lock_colorless";
       if (n.includes("ボウルタウン") || n.includes("テーブルシティ")) return "stadium_search_basic";
       if (n.includes("ビーチコート")) return "stadium_retreat_minus1";
       if (n.includes("エキサイトスタジアム") || n.includes("重力玉")) return "stadium_hp30";
       if (n.includes("ポケストップ") || n.includes("バトルコロシアム")) return "stadium_draw1";
       return "none";
     }
-    if (category === "tool") {
+   if (category === "tool") {
+      if (n.includes("ヒーローマント")) return "tool_hp100";
       if (n.includes("ふうせん")) return "tool_retreat2";
       if (n.includes("おまもり") || n.includes("マント")) return "tool_hp30";
       if (n.includes("ベルト") || n.includes("ハチマキ") || n.includes("バンド")) return "tool_dmg20";
@@ -675,7 +679,11 @@ let drawSkipResolver = null;
  function getMaxHp(slot) {
     if (!slot || !slot.card) return 0;
     const base = Number(slot.card.hp) || 80;
-    const bonus = (slot.tool && slot.tool.trainerEffect === "tool_hp30") ? 30 : 0;
+    let bonus = 0;
+    if (slot.tool) {
+      if (slot.tool.trainerEffect === "tool_hp100" || String(slot.tool.name || "").includes("ヒーローマント")) bonus += 100;
+      else if (slot.tool.trainerEffect === "tool_hp30") bonus += 30;
+    }
     const stBonus = (G && G.stadium && G.stadium.trainerEffect === "stadium_hp30") ? 30 : 0;
     return base + bonus + stBonus;
   }
@@ -2701,23 +2709,32 @@ function useStadiumEffect(sideKey) {
     attach_ene_deck: "番に1回：山札からエネ1枚を自分のポケモンにつける",
     attach_ene_discard: "番に1回：トラッシュからエネ1枚を自分のポケモンにつける",
     heal30: "番に1回：自分のポケモン1匹のHPを30回復",
-    dmg_opp20: "番に1回：相手のポケモン1匹にダメカンを2個（20ダメ）のせる"
+   dmg_opp20: "番に1回：相手のポケモン1匹にダメカンを2個（20ダメ）のせる",
+    iono_attach_hand_lightning: "番に何回でも：手札の基本雷エネをナンジャモのポケモンにつける（エレキストリーマー）",
+    flash_draw6: "番に1回：自身の基本雷エネ1トラッシュ→手札6枚まで引く（フラッシュドロー）",
+    luna_cycle: "番に1回：場にソルロックがいれば手札の基本闘エネ1トラッシュ→3枚引く（ルナサイクル）",
+    boss_switch: "進化時に1回：相手ベンチ1匹をバトル場へ呼び出す（どすこいキャッチャー）"
   };
 
   /* 盤面の自分のポケモンの特性を使う（1匹につき1ターン1回・進化すると再使用可） */
-  function usePokemonAbility(slot) {
+ function usePokemonAbility(slot) {
     if (!G || !slot || !slot.card || G.phase !== "play" || G.activeSide !== "player" || aiBusy) return;
     const card = slot.card;
     const abName = String(card.abilityName || "").trim();
     if (!abName) return;
 
+    const eff = card.abilityType || "none";
+    if (G.stadium && (G.stadium.trainerEffect === "stadium_lock_colorless" || String(G.stadium.name || "").includes("ロケット団の監視塔")) && (card.type || "無色") === "無色") {
+      toast("ロケット団の監視塔の効果で無色ポケモンの特性は使えません");
+      return;
+    }
+
     const usedKey = `${G.turn}:${card.uid}`;
-    if (slot.abilityUsedKey === usedKey) {
+    if (eff !== "iono_attach_hand_lightning" && slot.abilityUsedKey === usedKey) {
       toast(`「${abName}」はこの番すでに使用済みです`);
       return;
     }
 
-    const eff = card.abilityType || "none";
     const side = G.player;
     const markUsed = () => { slot.abilityUsedKey = usedKey; };
     const showHandAnim = (cards, badge) => {
@@ -2726,6 +2743,78 @@ function useStadiumEffect(sideKey) {
       }
     };
 
+    if (eff === "iono_attach_hand_lightning") {
+      const enes = side.hand.filter((c) => c.category === "energy" && (c.type === "雷" || String(c.name || "").includes("雷")) && !String(c.name || "").includes("ボルト"));
+      if (enes.length === 0) return toast("手札に基本雷エネルギーがありません");
+      const targets = [side.active, ...side.bench].filter((sl) => sl && sl.card && String(sl.card.name || "").includes("ナンジャモ"));
+      if (targets.length === 0) return toast("場にナンジャモのポケモンがいません");
+      openSelectModal(`✨ 特性「${abName}」`, "基本雷エネルギーをつける「ナンジャモのポケモン」を選択（何度でも使用可）", targets.map((sl) => ({
+        label: `${sl === side.active ? "【バトル場】" : "【ベンチ】"}${sl.card.name}（エネ${sl.energies.length}）`,
+        photoUrl: sl.card.photoUrl,
+        card: sl.card,
+        onPick: () => {
+          const real = side.hand.find((c) => c.uid === enes[0].uid);
+          if (real) {
+            side.hand = side.hand.filter((x) => x.uid !== real.uid);
+            sl.energies.push(real);
+            addLog(`✨ ${card.name}の特性「${abName}」で${sl.card.name}に${real.name}をつけた！`, "trainer");
+            renderBattleArena();
+          }
+        }
+      })), true);
+      return;
+    }
+
+    if (eff === "flash_draw6") {
+      const need = 6 - side.hand.length;
+      if (need <= 0) return toast("手札がすでに6枚以上あります");
+      if (side.deck.length === 0) return toast("山札が0枚です");
+      const eIdx = slot.energies.findIndex((e) => (e.type === "雷" || String(e.name || "").includes("雷")) && !String(e.name || "").includes("ボルト"));
+      if (eIdx < 0) return toast("このポケモンに基本雷エネルギーがついていません");
+      const [trashed] = slot.energies.splice(eIdx, 1);
+      side.discard.push(trashed);
+      const drawn = drawCards(side, need);
+      markUsed();
+      addLog(`✨ ${card.name}の特性「${abName}」で基本雷エネをトラッシュし${drawn.length}枚ドロー！`, "trainer");
+      renderBattleArena();
+      return;
+    }
+
+    if (eff === "luna_cycle") {
+      const hasSolrock = [side.active, ...side.bench].some((sl) => sl && sl.card && String(sl.card.name || "").includes("ソルロック"));
+      if (!hasSolrock) return toast("自分の場にソルロックがいないため使えません");
+      if (side.deck.length === 0) return toast("山札が0枚です");
+      const ene = side.hand.find((c) => c.category === "energy" && (c.type === "闘" || String(c.name || "").includes("闘")) && !String(c.name || "").includes("ロック"));
+      if (!ene) return toast("手札に基本闘エネルギーがありません");
+      side.hand = side.hand.filter((x) => x.uid !== ene.uid);
+      side.discard.push(ene);
+      const drawn = drawCards(side, 3);
+      markUsed();
+      addLog(`✨ ${card.name}の特性「${abName}」で基本闘エネをトラッシュし${drawn.length}枚ドロー！`, "trainer");
+      renderBattleArena();
+      return;
+    }
+
+    if (eff === "boss_switch") {
+      if (G.ai.bench.length === 0) return toast("相手のベンチにポケモンがいません");
+      openSelectModal(`✨ 特性「${abName}」`, "バトル場に呼び出す相手のベンチポケモンを選択", G.ai.bench.map((b, idx) => ({
+        label: `${b.card.name}（HP ${getMaxHp(b) - b.damage}/${getMaxHp(b)}・エネ${b.energies.length}）`,
+        photoUrl: b.card.photoUrl,
+        card: b.card,
+        onPick: () => {
+          const oldAct = G.ai.active;
+          if (oldAct) clearSlotStatus(oldAct);
+          const [picked] = G.ai.bench.splice(idx, 1);
+          if (oldAct) G.ai.bench.push(oldAct);
+          G.ai.active = picked;
+          markUsed();
+          addLog(`✨ ${card.name}の特性「${abName}」で相手の${picked.card.name}をバトル場へ呼び出した！`, "trainer");
+          renderBattleArena();
+        }
+      })), true);
+      return;
+    }
+   
     if (eff === "draw1" || eff === "draw2") {
       if (side.deck.length === 0) return toast("山札が0枚です");
       const cnt = eff === "draw2" ? 2 : 1;
@@ -3398,7 +3487,7 @@ function openSelectZoom(items, idx) {
       };
    } else if (zoomState.mode === "stadium") {
       const stEff = card.trainerEffect || "none";
-      const isPassive = ["stadium_hp30", "stadium_dmg20", "stadium_retreat_minus1"].includes(stEff);
+     const isPassive = ["stadium_hp30", "stadium_dmg20", "stadium_retreat_minus1", "stadium_lock_colorless"].includes(stEff);
       const canUseNow = G.phase === "play" && G.activeSide === "player" && !aiBusy && !G.stadiumUsedThisTurn;
       if (isPassive) {
         actionsEl.innerHTML = `
