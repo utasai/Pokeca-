@@ -1075,6 +1075,17 @@ function hasRockFightingProtection(slot) {
   async function runPokemonCheckup(endingSideKey, sid) {
     if (!isSessionAlive(sid) || G.phase !== "play") return "continue";
 
+    // お祭り会場：エネルギーがついているポケモンは特殊状態がすべて回復
+    if (typeof isFestivalStadiumActive === "function" && isFestivalStadiumActive()) {
+      for (const sideKey of ["player", "ai"]) {
+        const sl = G[sideKey].active;
+        if (sl && sl.status && (sl.energies || []).length > 0 && (sl.status.poison || sl.status.burn || sl.status.special)) {
+          sl.status = { poison: false, burn: false, special: null };
+          addLog(`🏮 お祭り会場の効果で${G[sideKey].name}の${sl.card.name}の特殊状態がすべて回復した！`, "info");
+        }
+      }
+    }
+
     const endSide = G[endingSideKey];
     if (endSide.active && endSide.active.status && endSide.active.status.special === "paralyzed") {
       endSide.active.status.special = null;
@@ -1115,7 +1126,15 @@ function hasRockFightingProtection(slot) {
         if (!isSessionAlive(sid)) return "over";
 
         if (sl.damage >= getMaxHp(sl)) {
-          const prizeTake = Number(sl.card.prizeCount) || 1;
+          let prizeTake = Number(sl.card.prizeCount) || 1;
+          const hasLegacy = (sl.energies || []).some((e) => String(e.name || "").includes("レガシー"));
+          const legacyFlag = sideKey === "player" ? "playerLegacyUsed" : "aiLegacyUsed";
+          if (hasLegacy && !G[legacyFlag]) {
+            prizeTake = Math.max(0, prizeTake - 1);
+            G[legacyFlag] = true;
+            addLog(`🌈 レガシーエネルギーの効果で、相手がとるサイドが1枚少なくなった！`, "important");
+          }
+
           side.discard.push(...sl.stack, ...sl.energies);
           if (sl.tool) side.discard.push(sl.tool);
           side.active = null;
@@ -1129,11 +1148,11 @@ function hasRockFightingProtection(slot) {
           addLog(`💀 ${side.name}の${sl.card.name}が特殊状態できぜつ！ ${opp.name}はサイドを${taken.length}枚取った！`, "ko");
           renderBattleArena();
 
-　　　　　if (opp === G.player && taken.length > 0) {
+          if (opp === G.player && taken.length > 0) {
             await playPlayerHandShowcaseNow(taken, `🎁 サイド獲得！（${taken.length}枚）`);
             if (!isSessionAlive(sid)) return "over";
           }
-          
+
           if (opp.prizes.length === 0) {
             endMatch(oppKey, `${opp.name}がサイドをすべて取り切った！`);
             return "over";
@@ -1152,6 +1171,87 @@ function hasRockFightingProtection(slot) {
             needPlayerChoose = true;
           }
         }
+      }
+    }
+
+    // ユキメノコ「いてつくとばり」：ポケモンチェックごとに他の特性持ち全員へダメカン1個（10ダメ）
+    const hasFroslass = typeof hasActiveFieldAbility === "function" && (
+      hasActiveFieldAbility(G.player, "freezing_shroud", "いてつくとばり") ||
+      hasActiveFieldAbility(G.ai, "freezing_shroud", "いてつくとばり")
+    );
+    if (hasFroslass && isSessionAlive(sid) && G.phase !== "over") {
+      const lockColorless = !!(G.stadium && (G.stadium.trainerEffect === "stadium_lock_colorless" || String(G.stadium.name || "").includes("ロケット団の監視塔")));
+      let shroudHitCount = 0;
+
+      for (const sideKey of ["player", "ai"]) {
+        const side = G[sideKey];
+        const oppKey = sideKey === "player" ? "ai" : "player";
+        const opp = G[oppKey];
+        const targets = [side.active, ...side.bench].filter((targetSl) => {
+          if (!targetSl || !targetSl.card) return false;
+          if (String(targetSl.card.name || "").includes("ユキメノコ")) return false;
+          if (lockColorless && (targetSl.card.type || "無色") === "無色") return false;
+          return String(targetSl.card.abilityName || "").trim() !== "";
+        });
+
+        for (const targetSl of targets) {
+          targetSl.damage += 10;
+          shroudHitCount++;
+          if (targetSl.damage >= getMaxHp(targetSl)) {
+            let prizeTake = Number(targetSl.card.prizeCount) || 1;
+            const hasLegacy = (targetSl.energies || []).some((e) => String(e.name || "").includes("レガシー"));
+            const legacyFlag = sideKey === "player" ? "playerLegacyUsed" : "aiLegacyUsed";
+            if (hasLegacy && !G[legacyFlag]) {
+              prizeTake = Math.max(0, prizeTake - 1);
+              G[legacyFlag] = true;
+              addLog(`🌈 レガシーエネルギーの効果で、相手がとるサイドが1枚少なくなった！`, "important");
+            }
+
+            const wasActive = side.active === targetSl;
+            if (wasActive) side.active = null;
+            else side.bench = side.bench.filter((x) => x !== targetSl);
+
+            side.discard.push(...targetSl.stack, ...targetSl.energies);
+            if (targetSl.tool) side.discard.push(targetSl.tool);
+
+            const taken = [];
+            for (let i = 0; i < prizeTake && opp.prizes.length > 0; i++) {
+              const pr = opp.prizes.shift();
+              opp.hand.push(pr);
+              taken.push(pr);
+            }
+            addLog(`❄️ いてつくとばりで${side.name}の${targetSl.card.name}がきぜつ！ ${opp.name}はサイドを${taken.length}枚取った！`, "ko");
+            renderBattleArena();
+
+            if (opp === G.player && taken.length > 0) {
+              await playPlayerHandShowcaseNow(taken, `🎁 サイド獲得！（${taken.length}枚）`);
+              if (!isSessionAlive(sid)) return "over";
+            }
+            if (opp.prizes.length === 0) {
+              endMatch(oppKey, `${opp.name}がサイドをすべて取り切った！`);
+              return "over";
+            }
+            if (!side.active && side.bench.length === 0) {
+              endMatch(oppKey, `${side.name}の場にポケモンがいなくなった！`);
+              return "over";
+            }
+            if (wasActive) {
+              if (sideKey === "ai") {
+                side.bench.sort((a, b) => (b.energies.length * 100 + (getMaxHp(b) - b.damage)) - (a.energies.length * 100 + (getMaxHp(a) - a.damage)));
+                side.active = side.bench.shift();
+                addLog(`AIはベンチから${side.active.card.name}をバトル場に出した。`, "info");
+                renderBattleArena();
+              } else {
+                needPlayerChoose = true;
+              }
+            }
+          }
+        }
+      }
+
+      if (shroudHitCount > 0) {
+        addLog(`❄️ ユキメノコの特性「いてつくとばり」でおたがいの特性持ち（計${shroudHitCount}匹）に10ダメージ！`, "attack");
+        renderBattleArena();
       }
     }
 
@@ -1204,10 +1304,39 @@ function hasRockFightingProtection(slot) {
     const prevSide = G.activeSide;
     const nextSide = prevSide === "player" ? "ai" : "player";
 
+    // 特性「お祭りおんど」：場にスタジアムがあり、1回目のワザ直後ならもう1回ワザが使える
+    const curSideObj = G[prevSide];
+    const actSlot = curSideObj ? curSideObj.active : null;
+    const hasFestivalLead = actSlot && actSlot.card && (actSlot.card.abilityType === "festival_lead" || String(actSlot.card.abilityName || "").includes("お祭りおんど"));
+    if (G.stadium && hasFestivalLead && (G.attacksUsedThisTurn || 0) === 1 && !(G.turn === 1 && prevSide === G.firstSide)) {
+      addLog(`🏮 ${curSideObj.name}の${actSlot.card.name}は特性「お祭りおんど」の効果で、この番もう1回ワザが使える！`, "trainer");
+      aiBusy = false;
+      renderBattleArena();
+      if (prevSide === "player") {
+        toast(`🏮 お祭りおんど発動！もう1回ワザを使えます（使わない場合はもう一度「番を終わる」を押してください）`);
+        return;
+      } else {
+        // AI側：もう1回ワザを実行
+        const usable = (actSlot.card.attacks || []).filter((a) => getEffectiveEnergyCount(actSlot) >= (Number(a.cost) || 0));
+        if (usable.length > 0 && typeof performAttack === "function") {
+          let bestIdx = 0, bestDmg = -1;
+          (actSlot.card.attacks || []).forEach((a, i) => {
+            if (getEffectiveEnergyCount(actSlot) >= (Number(a.cost) || 0) && (Number(a.damage) || 0) >= bestDmg) {
+              bestDmg = Number(a.damage) || 0;
+              bestIdx = i;
+            }
+          });
+          await wait(pace(550));
+          if (isSessionAlive(sid) && G.phase === "play") await performAttack("ai", bestIdx, false);
+          return;
+        }
+      }
+    }
+
     aiBusy = true;
     renderBattleArena();
 
-    const checkRes = await runPokemonCheckup(prevSide, sid);
+       const checkRes = await runPokemonCheckup(prevSide, sid);
     if (!isSessionAlive(sid) || checkRes === "over") return;
 
     if (checkRes === "choosePlayerActive") {
@@ -1405,43 +1534,91 @@ function hasRockFightingProtection(slot) {
           if (delta > 0) await playDamageHitEffect("ai", delta, "", sid);
         }
       } else if (action === "bench_dmg" && G.ai.bench.length > 0) {
-        const bIdx = await pick("🎯 相手のベンチを選択", "ダメージを与える相手のベンチポケモンを選択", G.ai.bench.map((sl, i) => ({
+        const bIdx = await pick("🎯 相手のベンチを選択", "ダメージまたはダメカンを与える相手のベンチポケモンを選択", G.ai.bench.map((sl, i) => ({
           label: `${sl.card.name}（HP ${getMaxHp(sl) - sl.damage}/${getMaxHp(sl)}）`,
           photoUrl: sl.card.photoUrl,
           card: sl.card,
           value: i
         })));
         if (bIdx !== null && G.ai.bench[bIdx]) {
-          const d = await pick("💥 ベンチへのダメージ量", `${G.ai.bench[bIdx].card.name}に与えるダメージを選択`, [10, 20, 30, 50, 60, 80, 100, 120].map((v) => ({
-            label: `${v} ダメージ`,
-            value: v
-          })));
-          if (d !== null) {
-            const sl = G.ai.bench[bIdx];
-            sl.damage += d;
-            addLog(`🎯 ワザ効果：相手ベンチの${sl.card.name}に${d}ダメージ！`, "attack");
-            if (sl.damage >= getMaxHp(sl)) {
-              const prizeTake = Number(sl.card.prizeCount) || 1;
-              G.ai.bench.splice(bIdx, 1);
-              G.ai.discard.push(...sl.stack, ...sl.energies);
-              if (sl.tool) G.ai.discard.push(sl.tool);
-             const taken = [];
-              for (let i = 0; i < prizeTake && G.player.prizes.length > 0; i++) {
-                const pr = G.player.prizes.shift();
-                G.player.hand.push(pr);
-                taken.push(pr);
+          const sl = G.ai.bench[bIdx];
+          const isRocketSl = String(sl.card.name || "").includes("ロケット団");
+          const isRuleBoxSl = (Number(sl.card.prizeCount) || 1) >= 2 || /(ex|EX|V|VMAX|VSTAR|GX|かがやく)/.test(String(sl.card.name || ""));
+
+          const blockedByVeil = isRocketSl && typeof hasActiveFieldAbility === "function" && hasActiveFieldAbility(G.ai, "resist_veil", "レジストヴェール");
+          const blockedByShaymin = !isRuleBoxSl && typeof hasActiveFieldAbility === "function" && hasActiveFieldAbility(G.ai, "flower_curtain", "はなのカーテン");
+          const blockedByColosseum = typeof isBattleColosseumActive === "function" && isBattleColosseumActive();
+
+          if (blockedByVeil) {
+            toast(`❄️ 相手のベンチの${sl.card.name}は「レジストヴェール」で相手のワザの効果を受けません`);
+            addLog(`❄️ 相手の${sl.card.name}はロケット団のフリーザーの特性「レジストヴェール」でワザの効果を受けなかった！`, "info");
+          } else if (blockedByShaymin && blockedByColosseum) {
+            toast(`🌸🏟️ 「はなのカーテン」と「バトルコロシアム」によりダメージもダメカンも無効です`);
+            addLog(`🌸🏟️ 相手の${sl.card.name}は特性とスタジアムの効果でダメージ・ダメカンを受けなかった！`, "info");
+          } else {
+            const hitKind = await pick(
+              `🎯 ${sl.card.name}への与え方`,
+              "ワザの仕様に合わせて選択してください",
+              [
+                {
+                  label: blockedByShaymin ? "🚫 ワザのダメージ（はなのカーテンで無効）" : "💥 ワザのダメージを与える",
+                  value: "damage",
+                  disabled: blockedByShaymin
+                },
+                {
+                  label: blockedByColosseum ? "🚫 ダメカンをのせる効果（バトルコロシアムで無効）" : "🔮 ワザの効果でダメカンをのせる",
+                  value: "counters",
+                  disabled: blockedByColosseum
+                }
+              ]
+            );
+
+            if (hitKind) {
+              const d = await pick("💥 ベンチへのダメージ量", `${sl.card.name}に与える量を選択`, [10, 20, 30, 50, 60, 80, 100, 120].map((v) => ({
+                label: hitKind === "counters" ? `ダメカン ${v / 10}個（${v}ダメージ）` : `${v} ダメージ`,
+                value: v
+              })));
+              if (d !== null) {
+                sl.damage += d;
+                addLog(
+                  hitKind === "counters"
+                    ? `🔮 ワザ効果：相手ベンチの${sl.card.name}にダメカン${d / 10}個（${d}ダメージ）をのせた！`
+                    : `🎯 ワザ効果：相手ベンチの${sl.card.name}に${d}ダメージ！`,
+                  "attack"
+                );
+                renderBattleArena();
+                flashBoardTarget(`[data-ai-bench="${bIdx}"] .btl-pkm-card`);
+
+                if (sl.damage >= getMaxHp(sl)) {
+                  let prizeTake = Number(sl.card.prizeCount) || 1;
+                  const hasLegacy = (sl.energies || []).some((e) => String(e.name || "").includes("レガシー"));
+                  if (hasLegacy && !G.aiLegacyUsed) {
+                    prizeTake = Math.max(0, prizeTake - 1);
+                    G.aiLegacyUsed = true;
+                    addLog(`🌈 レガシーエネルギーの効果で、相手がとるサイドが1枚少なくなった！`, "important");
+                  }
+
+                  G.ai.bench.splice(bIdx, 1);
+                  G.ai.discard.push(...sl.stack, ...sl.energies);
+                  if (sl.tool) G.ai.discard.push(sl.tool);
+                  const taken = [];
+                  for (let i = 0; i < prizeTake && G.player.prizes.length > 0; i++) {
+                    const pr = G.player.prizes.shift();
+                    G.player.hand.push(pr);
+                    taken.push(pr);
+                  }
+                  addLog(`💀 相手ベンチの${sl.card.name}がきぜつ！サイドを${taken.length}枚取った！`, "ko");
+                  renderBattleArena();
+                  if (taken.length > 0) {
+                    await playPlayerHandShowcaseNow(taken, `🎁 サイド獲得！（${taken.length}枚）`);
+                    if (!isSessionAlive(sid)) return;
+                  }
+                }
               }
-              addLog(`💀 相手ベンチの${sl.card.name}がきぜつ！サイドを${taken.length}枚取った！`, "ko");
-              if (taken.length > 0) {
-                await playPlayerHandShowcaseNow(taken, `🎁 サイド獲得！（${taken.length}枚）`);
-                if (!isSessionAlive(sid)) return;
-              }
-              renderBattleArena();
-              flashBoardTarget(`[data-ai-bench="${bIdx}"] .btl-pkm-card`);
             }
           }
         }
-      } else if (action === "opp_status" && G.ai.active) {
+    } else if (action === "opp_status" && G.ai.active) {
         const sl = G.ai.active;
         if (!sl.status) clearSlotStatus(sl);
         const st = await pick(`⚡ 相手「${sl.card.name}」の特殊状態`, "与える特殊状態を選んでください", [
@@ -1453,20 +1630,23 @@ function hasRockFightingProtection(slot) {
           { label: "✨ 特殊状態を全回復", value: "clear" }
         ]);
         if (st) {
-          if (st === "poison") sl.status.poison = true;
-          else if (st === "burn") sl.status.burn = true;
-          else if (st === "clear") clearSlotStatus(sl);
-          else sl.status.special = st;
-          const label = st === "clear" ? "全回復" : STATUS_BADGE_META[st].label;
-          addLog(`⚡ ワザ効果：相手の${sl.card.name}を「${label}」にした！`, "info");
-          renderBattleArena();
-        }
-      } else if (action === "draw") {
-        const cnt = await pick("🃏 山札から引く枚数", "引く枚数を選んでください", [1, 2, 3].map((n) => ({ label: `${n}枚引く`, value: n })));
-        if (cnt) {
-          const drawn = drawCards(G.player, cnt);
-          addLog(`🃏 ワザ効果：山札から${drawn.length}枚引いた（${drawn.map((c) => c.name).join("・")}）`, "info");
-          renderBattleArena();
+          const blockedByRock = st !== "clear" && typeof hasRockFightingProtection === "function" && hasRockFightingProtection(sl);
+          const blockedByFestival = st !== "clear" && typeof isFestivalStadiumActive === "function" && isFestivalStadiumActive() && (sl.energies || []).length > 0;
+          if (blockedByRock) {
+            toast(`🪨 ${sl.card.name}はロックとうエネルギーの効果で相手のワザの効果を受けません`);
+            addLog(`🪨 相手の${sl.card.name}はロックとうエネルギーの効果で特殊状態にならなかった！`, "info");
+          } else if (blockedByFestival) {
+            toast(`🏮 お祭り会場の効果でエネルギーがついているポケモンは特殊状態になりません`);
+            addLog(`🏮 お祭り会場の効果で相手の${sl.card.name}は特殊状態にならなかった！`, "info");
+          } else {
+            if (st === "poison") sl.status.poison = true;
+            else if (st === "burn") sl.status.burn = true;
+            else if (st === "clear") clearSlotStatus(sl);
+            else sl.status.special = st;
+            const label = st === "clear" ? "全回復" : STATUS_BADGE_META[st].label;
+            addLog(`⚡ ワザ効果：相手の${sl.card.name}を「${label}」にした！`, "info");
+            renderBattleArena();
+          }
         }
       } else if (action === "search_deck") {
         const uMap = new Map();
@@ -1535,21 +1715,33 @@ function hasRockFightingProtection(slot) {
           addLog(`🔄 ワザ効果：ベンチの${nextAct.card.name}と入れ替えた！`, "info");
           renderBattleArena();
         }
-      } else if (action === "switch_opp" && G.ai.bench.length > 0) {
-        const bIdx = await pick("🌪️ 相手のベンチを呼び出す", "バトル場に出す相手のベンチポケモンを選択", G.ai.bench.map((sl, i) => ({
-          label: `${sl.card.name}（HP ${getMaxHp(sl) - sl.damage}/${getMaxHp(sl)}・エネ${sl.energies.length}）`,
-          photoUrl: sl.card.photoUrl,
-          card: sl.card,
-          value: i
-        })));
-        if (bIdx !== null && G.ai.bench[bIdx]) {
-          const nextAct = G.ai.bench.splice(bIdx, 1)[0];
-          if (G.ai.active) { clearSlotStatus(G.ai.active); G.ai.bench.push(G.ai.active); }
-          G.ai.active = nextAct;
-          addLog(`🌪️ ワザ効果：相手の${nextAct.card.name}をバトル場に呼び出した！`, "trainer");
-          renderBattleArena();
-        }
-      } else if (action === "recoil" && G.player.active) {
+     } else if (action === "switch_opp" && G.ai.bench.length > 0) {
+        if (G.ai.active && typeof hasRockFightingProtection === "function" && hasRockFightingProtection(G.ai.active)) {
+          toast(`🪨 相手の${G.ai.active.card.name}はロックとうエネルギーの効果で入れ替えられません`);
+          addLog(`🪨 相手の${G.ai.active.card.name}はロックとうエネルギーの効果でワザの効果を受けなかった！`, "info");
+        } else {
+          const hasVeil = typeof hasActiveFieldAbility === "function" && hasActiveFieldAbility(G.ai, "resist_veil", "レジストヴェール");
+          const bIdx = await pick("🌪️ 相手のベンチを呼び出す", "バトル場に出す相手のベンチポケモンを選択", G.ai.bench.map((sl, i) => {
+            const blocked = hasVeil && String(sl.card.name || "").includes("ロケット団");
+            return {
+              label: blocked ? `🚫 ${sl.card.name}（レジストヴェールで効果無効）` : `${sl.card.name}（HP ${getMaxHp(sl) - sl.damage}/${getMaxHp(sl)}）`,
+              photoUrl: sl.card.photoUrl,
+              card: sl.card,
+              value: i,
+              disabled: blocked
+            };
+          }));
+          if (bIdx !== null && G.ai.bench[bIdx]) {
+            const nextAct = G.ai.bench.splice(bIdx, 1)[0];
+            if (G.ai.active) {
+              clearSlotStatus(G.ai.active);
+              G.ai.bench.push(G.ai.active);
+            }
+            G.ai.active = nextAct;
+            addLog(`🌪️ ワザ効果：相手のベンチから${nextAct.card.name}をバトル場に呼び出した！`, "info");
+            renderBattleArena();
+          }
+        }else if (action === "recoil" && G.player.active) {
         const rec = await pick("💥 自分への反動ダメージ", "受けるダメージを選択", [10, 20, 30, 50].map((v) => ({ label: `${v} ダメージ`, value: v })));
         if (rec) {
           G.player.active.damage += rec;
@@ -1614,7 +1806,10 @@ function hasRockFightingProtection(slot) {
         return;
       }
     }
-    
+
+    G.attacksUsedThisTurn = (G.attacksUsedThisTurn || 0) + 1;
+    let dmg = Number(atk.damage) || 0;
+
     let dmg = Number(atk.damage) || 0;
    if (atk.name === "バーニングダーク") {
       const oppTaken = Math.max(0, 6 - defSide.prizes.length);
@@ -2981,11 +3176,12 @@ const swMode = getAttackSwitchOpponentMode(atk);
         let targetSel = "#btlAiActive .btl-pkm-card";
         if (ai.active) {
           const maxCost = Math.max(0, ...(ai.active.card.attacks || []).map((a) => a.cost));
-          if (ai.active.energies.length >= maxCost && ai.bench.length > 0) {
-            const bIdx = ai.bench.findIndex((b) => b.energies.length < Math.max(1, ...(b.card.attacks || []).map((a) => a.cost)));
+          if (getEffectiveEnergyCount(ai.active) >= maxCost && ai.bench.length > 0) {
+            const bIdx = ai.bench.findIndex((b) => getEffectiveEnergyCount(b) < Math.max(1, ...(b.card.attacks || []).map((a) => a.cost)));
             if (bIdx >= 0) { target = ai.bench[bIdx]; targetSel = `[data-ai-bench="${bIdx}"] .btl-pkm-card`; }
           }
-        } else if (ai.bench.length > 0) {
+        }
+         else if (ai.bench.length > 0) {
           target = ai.bench[0];
           targetSel = `[data-ai-bench="0"] .btl-pkm-card`;
         }
@@ -3020,7 +3216,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
         const attacks = ai.active.card.attacks || [];
         let bestIdx = -1, bestDmg = -1;
         attacks.forEach((a, i) => {
-          if (ai.active.energies.length >= a.cost && (Number(a.damage) || 0) >= bestDmg) {
+          if (getEffectiveEnergyCount(ai.active) >= a.cost && (Number(a.damage) || 0) >= bestDmg) {
             bestDmg = Number(a.damage) || 0;
             bestIdx = i;
           }
@@ -4207,7 +4403,7 @@ if (eff === "iono_attach_hand_lightning") {
     if (act.energies.length < cost) return;
 
     const getBestDmg = (sl) => {
-      const usable = (sl.card.attacks || []).filter((a) => sl.energies.length >= (Number(a.cost) || 0));
+      const usable = (sl.card.attacks || []).filter((a) => getEffectiveEnergyCount(sl) >= (Number(a.cost) || 0));
       return usable.length > 0 ? Math.max(...usable.map((a) => Number(a.damage) || 0)) : -1;
     };
 
@@ -4616,7 +4812,7 @@ function openSelectZoom(items, idx) {
       const atks = card.attacks || [];
       if (atks.length > 0) {
         infoHtml += atks.map((a) => {
-          const ready = slot.energies.length >= a.cost;
+          const ready = getEffectiveEnergyCount(slot) >= a.cost;
           return `<div style="background:rgba(255,255,255,0.08);border-radius:8px;padding:4px 7px;margin-top:4px;"><b>${ready ? "✅" : "🔒"} ${esc(a.name)}</b>（エネ${a.cost} ／ <b>${a.damage}</b>ダメ）${a.effect ? `<div style="font-size:10.5px;color:#cbd5e1;">${esc(a.effect)}</div>` : ""}</div>`;
         }).join("");
       }
@@ -4915,7 +5111,7 @@ function openSelectZoom(items, idx) {
     if (atks.length === 0) return toast("このポケモンにワザが登録されていません");
 
     const opts = atks.map((a, idx) => {
-      const ok = sl.energies.length >= a.cost;
+      const ok = getEffectiveEnergyCount(sl) >= a.cost;
       const isManual = forceManual || needsManualAttackEffect(a);
       return {
         label: `${ok ? "✅" : "🔒"} ${a.name}（必要エネ${a.cost} ／ ${a.damage}ダメ）${isManual ? "【🛠️効果手動】" : ""}${a.effect ? ` — ${a.effect}` : ""}`,
