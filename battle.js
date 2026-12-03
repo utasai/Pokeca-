@@ -5198,9 +5198,6 @@ if (eff === "iono_attach_hand_lightning") {
           return;
         }
       } else if (eff === "draw1" || eff === "draw2") {
-      } else if (eff === "draw1" || eff === "draw2") {
-      
-      else if (eff === "draw1" || eff === "draw2") {
         if (side.deck.length > 0) {
           const cnt = eff === "draw2" ? 2 : 1;
           const drawn = drawCards(side, cnt);
