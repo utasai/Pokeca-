@@ -1741,7 +1741,8 @@ function hasRockFightingProtection(slot) {
             addLog(`🌪️ ワザ効果：相手のベンチから${nextAct.card.name}をバトル場に呼び出した！`, "info");
             renderBattleArena();
           }
-        }else if (action === "recoil" && G.player.active) {
+        }
+      } else if (action === "recoil" && G.player.active) {
         const rec = await pick("💥 自分への反動ダメージ", "受けるダメージを選択", [10, 20, 30, 50].map((v) => ({ label: `${v} ダメージ`, value: v })));
         if (rec) {
           G.player.active.damage += rec;
@@ -5056,7 +5057,7 @@ if (eff === "iono_attach_hand_lightning") {
             acted = true;
           }
         }
-} else if (eff === "charge_up_self") {
+　　　　} else if (eff === "charge_up_self") {
         // ロケット団のワナイダー：チャージアップ（トラッシュの基本エネ1枚を自身へ）
         const isBasicEne = (c) =>
           c && c.category === "energy" &&
