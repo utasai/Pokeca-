@@ -4240,10 +4240,72 @@ const swMode = getAttackSwitchOpponentMode(atk);
     };
     renderCardZoom();
     document.getElementById("btlHandZoomOverlay").classList.add("is-open");
-  }
+  };
 
-  function openTrashZoom(cardsList, idx, ownerKey) {
-    if (!cardsList || cardsList.length === 0) return;
+  window.getHandActionMeta = function getHandActionMeta(card) {
+    if (!G || !card) return { disabled: true, label: "使用不可" };
+
+    const boardSlots = [G.player.active, ...G.player.bench].filter(Boolean);
+
+    if (G.phase === "setup") {
+      if (card.category === "pokemon" && (card.stage || "たね") === "たね") {
+        if (!G.player.active) return { disabled: false, label: "⚔️ バトル場に出す" };
+        if (G.player.bench.length < 5) return { disabled: false, label: "🪑 ベンチに出す" };
+        return { disabled: true, label: "ベンチがいっぱいです" };
+      }
+      return { disabled: true, label: "対戦準備中は出せません" };
+    }
+
+    if (G.phase !== "play" || G.activeSide !== "player" || aiBusy) {
+      return { disabled: true, label: "相手の番・処理中は使用不可" };
+    }
+
+    if (card.category === "pokemon") {
+      const stg = card.stage || "たね";
+      if (stg === "たね") {
+        if (!G.player.active) return { disabled: false, label: "⚔️ バトル場に出す" };
+        if (G.player.bench.length < 5) return { disabled: false, label: "🪑 ベンチに出す" };
+        return { disabled: true, label: "ベンチがいっぱいです" };
+      }
+      if (G.turn === 1) return { disabled: true, label: "1ターン目は進化できません" };
+      if (!boardSlots.some((sl) => sl.playedTurn < G.turn)) {
+        return { disabled: true, label: "進化できるポケモンがいません" };
+      }
+      return { disabled: false, label: `✨ ${stg}に進化させる` };
+    }
+
+    if (card.category === "energy") {
+      if (G.energyAttachedThisTurn) return { disabled: true, label: "この番はすでにエネルギーをつけました" };
+      if (boardSlots.length === 0) return { disabled: true, label: "場にポケモンがいません" };
+      return { disabled: false, label: "⚡ ポケモンにつける" };
+    }
+
+    if (card.category === "support") {
+      if (G.turn === 1 && G.firstSide === "player") return { disabled: true, label: "先攻1ターン目はサポート不可" };
+      if (G.supporterUsedThisTurn) return { disabled: true, label: "この番はすでにサポートを使いました" };
+      return { disabled: false, label: "🧑 サポートを使う" };
+    }
+
+    if (card.category === "goods") {
+      return { disabled: false, label: "🎒 グッズを使う" };
+    }
+
+    if (card.category === "tool") {
+      if (!boardSlots.some((sl) => !sl.tool)) return { disabled: true, label: "どうぐをつけられるポケモンがいません" };
+      return { disabled: false, label: "🛠️ ポケモンにつける" };
+    }
+
+    if (card.category === "stadium") {
+      if (G.stadiumPlayedThisTurn) return { disabled: true, label: "この番はすでにスタジアムを出しました" };
+      if (G.stadium && G.stadium.name === card.name) return { disabled: true, label: "同じスタジアムが場に出ています" };
+      return { disabled: false, label: "🏟️ スタジアムを場に出す" };
+    }
+
+    return { disabled: false, label: "カードを使う" };
+  };
+
+  function openSelectZoom(items, idx) {
+    if (!items || items.length === 0) return;
     zoomState = {
       mode: "trash",
       idx: Math.max(0, Math.min(cardsList.length - 1, idx)),
