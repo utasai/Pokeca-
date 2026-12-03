@@ -727,8 +727,8 @@ let drawSkipResolver = null;
   function clearSlotStatus(slot) {
     if (!slot) return;
     slot.status = { poison: false, burn: false, special: null };
+    slot.cantAttackTurn = 0;
   }
-
   function getActiveStatusKeys(slot) {
     if (!slot || !slot.status) return [];
     const list = [];
@@ -1781,6 +1781,14 @@ function hasRockFightingProtection(slot) {
     closeCardZoom();
     renderBattleArena();
 
+// ブレイブキャリバー等の反動（「次の自分の番、ワザが使えない」）チェック
+    if (atkSide.active && atkSide.active.cantAttackTurn === G.turn) {
+      if (attackerKey === "player") toast(`🚫 ${atkSide.active.card.name}は前の番のワザの効果で、この番ワザを使えません`);
+      aiBusy = false;
+      renderBattleArena();
+      return;
+    }
+    
     if (atkSide.active.status && atkSide.active.status.special === "confused") {
       const ok = await playUtilityCoinFlip("こんらん判定");
       if (!isSessionAlive(sid)) return;
@@ -1810,8 +1818,106 @@ function hasRockFightingProtection(slot) {
     G.attacksUsedThisTurn = (G.attacksUsedThisTurn || 0) + 1;
     let dmg = Number(atk.damage) || 0;
 
-    let dmg = Number(atk.damage) || 0;
-   if (atk.name === "バーニングダーク") {
+    // 1. ロケット団のミュウツーex「イレイザーボール」（ベンチのエネルギーを2個までトラッシュ×60追加）
+    if (String(atk.name || "").includes("イレイザーボール")) {
+      const benchEnes = [];
+      atkSide.bench.forEach((b) => {
+        (b.energies || []).forEach((e) => {
+          benchEnes.push({ slot: b, ene: e });
+        });
+      });
+
+      if (benchEnes.length > 0) {
+        if (attackerKey === "ai") {
+          const oppRem = defSide.active ? (getMaxHp(defSide.active) - defSide.active.damage) : 999;
+          const isHighValue = defSide.active && ((Number(defSide.active.card.prizeCount) || 1) >= 2 || oppRem > 160);
+          let needTrash = 0;
+          if (oppRem <= 160) needTrash = 0;
+          else if (oppRem <= 220) needTrash = 1;
+          else if (isHighValue) needTrash = 2;
+
+          let trashedCnt = 0;
+          for (let i = 0; i < needTrash; i++) {
+            const pickItem = benchEnes.shift();
+            if (!pickItem) break;
+            pickItem.slot.energies = pickItem.slot.energies.filter((x) => x.uid !== pickItem.ene.uid);
+            atkSide.discard.push(pickItem.ene);
+            trashedCnt++;
+          }
+          if (trashedCnt > 0) {
+            dmg += trashedCnt * 60;
+            addLog(`💥 AIは「イレイザーボール」でベンチのエネルギーを${trashedCnt}個トラッシュし、+${trashedCnt * 60}ダメージ追加！`, "attack");
+            renderBattleArena();
+          }
+        } else {
+          const extraDmg = await new Promise((resolve) => {
+            const pickBenchEne = (trashedCount) => {
+              const curItems = [];
+              atkSide.bench.forEach((b) => {
+                (b.energies || []).forEach((e) => {
+                  curItems.push({ slot: b, ene: e });
+                });
+              });
+
+              if (trashedCount >= 2 || curItems.length === 0) {
+                resolve(trashedCount * 60);
+                return;
+              }
+
+              const opts = [
+                {
+                  label: trashedCount === 0
+                    ? "⏭️ トラッシュせずに攻撃する（160ダメージ）"
+                    : `✅ ${trashedCount}個トラッシュして確定（+${trashedCount * 60}ダメージ）`,
+                  onPick: () => resolve(trashedCount * 60)
+                },
+                ...curItems.map((it) => ({
+                  label: `🗑️ 【ベンチ】${it.slot.card.name} の「${it.ene.name}」をトラッシュ（+60）`,
+                  photoUrl: it.ene.photoUrl || it.slot.card.photoUrl,
+                  card: it.ene,
+                  onPick: () => {
+                    it.slot.energies = it.slot.energies.filter((x) => x.uid !== it.ene.uid);
+                    atkSide.discard.push(it.ene);
+                    addLog(`💥 「イレイザーボール」のコストで${it.slot.card.name}の${it.ene.name}をトラッシュした（${trashedCount + 1}/2）！`, "trainer");
+                    renderBattleArena();
+                    pickBenchEne(trashedCount + 1);
+                  }
+                }))
+              ];
+
+              openSelectModal(
+                `💥 イレイザーボール（${trashedCount}/2個トラッシュ中）`,
+                `ベンチのエネルギーを2個までトラッシュ（1個につき+60ダメージ／現在+${trashedCount * 60}）`,
+                opts,
+                false
+              );
+            };
+            pickBenchEne(0);
+          });
+          if (!isSessionAlive(sid)) return;
+          dmg += extraDmg;
+        }
+      }
+    }
+
+    // 2. リーリエのピッピex「フルムーンロンド」（おたがいのベンチポケモンの数×20追加）
+    if (String(atk.name || "").includes("フルムーンロンド")) {
+      const totalBench = atkSide.bench.length + defSide.bench.length;
+      dmg += totalBench * 20;
+    }
+
+    // 3. ガチグマアカツキ「マッドバイト」（相手のバトルポケモンにのっているダメカンの数×30追加）
+    if (String(atk.name || "").includes("マッドバイト") && defSide.active) {
+      const oppCounters = Math.floor((defSide.active.damage || 0) / 10);
+      dmg += oppCounters * 30;
+    }
+
+    // 4. カミッチュ「ともだちのわ」（自分のベンチポケモンの数×20追加）
+    if (String(atk.name || "").includes("ともだちのわ")) {
+      dmg += atkSide.bench.length * 20;
+    }
+
+    if (atk.name === "バーニングダーク") {
       const oppTaken = Math.max(0, 6 - defSide.prizes.length);
       dmg += oppTaken * 30;
     }
@@ -2011,8 +2117,15 @@ let weakText = "";
       }
     }
 
+    // 5. ザシアンV「ブレイブキャリバー」（次の自分の番、このポケモンはワザが使えない）
+    if (String(atk.name || "").includes("ブレイブキャリバー") && atkSide.active) {
+      atkSide.active.cantAttackTurn = G.turn + 2;
+      addLog(`⚔️ ${atkSide.active.card.name}は「ブレイブキャリバー」の反動で、次の自分の番ワザが使えない！`, "info");
+    }
+
     // 自動対応済みの専用ワザは、手動モードONでない限り手動メニューを重複表示しない
-    const isAutoHandledAtk = String(atk.name || "").includes("はどうづき") || String(atk.name || "").includes("チェインボルト");
+    const autoAtkKeywords = ["はどうづき", "チェインボルト", "イレイザーボール", "フルムーンロンド", "マッドバイト", "ともだちのわ", "ブレイブキャリバー"];
+    const isAutoHandledAtk = autoAtkKeywords.some((kw) => String(atk.name || "").includes(kw));
     if (attackerKey === "player" && (forceManualEffect || (!isAutoHandledAtk && needsManualAttackEffect(atk)))) {
       await openManualAttackEffectLoop(atk, sid);
       if (!isSessionAlive(sid) || G.phase === "over") return;
@@ -3955,7 +4068,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
       if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
       // 6. ワザ実行（ねむり・マヒ時はスキップ）
       const aiCanAttackState = !(ai.active && ai.active.status && (ai.active.status.special === "asleep" || ai.active.status.special === "paralyzed"));
-      if (isSessionAlive(sid) && G.phase === "play" && ai.active && aiCanAttackState && !(G.turn === 1 && G.firstSide === "ai")) {
+      if (isSessionAlive(sid) && G.phase === "play" && ai.active && ai.active.cantAttackTurn !== G.turn && aiCanAttackState && !(G.turn === 1 && G.firstSide === "ai")) {
         const attacks = ai.active.card.attacks || [];
         let bestIdx = -1, bestDmg = -1;
         attacks.forEach((a, i) => {
@@ -5854,10 +5967,11 @@ function openSelectZoom(items, idx) {
     if (atks.length === 0) return toast("このポケモンにワザが登録されていません");
 
     const opts = atks.map((a, idx) => {
-      const ok = getEffectiveEnergyCount(sl) >= a.cost;
+      const lockedByRecoil = sl.cantAttackTurn === G.turn;
+      const ok = !lockedByRecoil && getEffectiveEnergyCount(sl) >= a.cost;
       const isManual = forceManual || needsManualAttackEffect(a);
       return {
-        label: `${ok ? "✅" : "🔒"} ${a.name}（必要エネ${a.cost} ／ ${a.damage}ダメ）${isManual ? "【🛠️効果手動】" : ""}${a.effect ? ` — ${a.effect}` : ""}`,
+        label: `${ok ? "✅" : "🔒"} ${a.name}（必要エネ${a.cost} ／ ${a.damage}ダメ）${lockedByRecoil ? "【🚫この番使用不可】" : (isManual ? "【🛠️効果手動】" : "")}${a.effect ? ` — ${a.effect}` : ""}`,
         disabled: !ok,
         onPick: () => performAttack("player", idx, forceManual)
       };
