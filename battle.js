@@ -746,8 +746,12 @@ let drawSkipResolver = null;
       if (slot.tool.trainerEffect === "tool_hp100" || String(slot.tool.name || "").includes("ヒーローマント")) bonus += 100;
       else if (slot.tool.trainerEffect === "tool_hp30") bonus += 30;
     }
-    if (slot.card.type === "草" && (slot.energies || []).some((e) => String(e.name || "").includes("グロウくさ") || String(e.name || "").includes("グロウ草"))) {
+   if (slot.card.type === "草" && (slot.energies || []).some((e) => String(e.name || "").includes("グロウくさ") || String(e.name || "").includes("グロウ草"))) {
       bonus += 20;
+    }
+    if (slot.card.abilityType === "adrena_power" || String(slot.card.abilityName || "").includes("アドレナパワー")) {
+      const hasDark = (slot.energies || []).some((e) => e.type === "悪" || String(e.name || "").includes("悪") || String(e.name || "").includes("プリズム") || String(e.name || "").includes("レガシー"));
+      if (hasDark) bonus += 100;
     }
     const stBonus = (G && G.stadium && G.stadium.trainerEffect === "stadium_hp30") ? 30 : 0;
     return base + bonus + stBonus;
@@ -768,6 +772,38 @@ function hasRockFightingProtection(slot) {
       const n = String(e.name || "");
       return n.includes("ロック闘") || n.includes("ロックとう");
     });
+  }
+
+// ロケット団エネルギー2個分を含めた実質エネルギー個数（ロケット団ポケモン用）
+  function getEffectiveEnergyCount(slot) {
+    if (!slot || !slot.card) return 0;
+    const isRocket = String(slot.card.name || "").includes("ロケット団");
+    return (slot.energies || []).reduce((sum, e) => {
+      const n = String(e.name || "");
+      if (isRocket && n.includes("ロケット団エネルギー")) return sum + 2;
+      return sum + 1;
+    }, 0);
+  }
+
+  // 場にいる特定の特性・スタジアムが有効か判定（ロケット団の監視塔による無色無効化も考慮）
+  function hasActiveFieldAbility(side, abilityKey, nameHint) {
+    if (!side) return false;
+    const lockColorless = !!(G && G.stadium && (G.stadium.trainerEffect === "stadium_lock_colorless" || String(G.stadium.name || "").includes("ロケット団の監視塔")));
+    return [side.active, ...side.bench].some((sl) => {
+      if (!sl || !sl.card) return false;
+      if (lockColorless && (sl.card.type || "無色") === "無色") return false;
+      const abType = sl.card.abilityType || "";
+      const abName = String(sl.card.abilityName || "");
+      return abType === abilityKey || (nameHint && abName.includes(nameHint));
+    });
+  }
+
+  function isBattleColosseumActive() {
+    return !!(G && G.stadium && (G.stadium.trainerEffect === "stadium_battle_colosseum" || String(G.stadium.name || "").includes("バトルコロシアム")));
+  }
+
+  function isFestivalStadiumActive() {
+    return !!(G && G.stadium && (G.stadium.trainerEffect === "stadium_festival" || String(G.stadium.name || "").includes("お祭り会場")));
   }
   
   function canEvolveOnto(evoCard, targetSlot, currentTurn) {
@@ -1033,7 +1069,7 @@ function hasRockFightingProtection(slot) {
 
     G.phase = "play";
     addLog(`サイドセット完了（あなた${G.player.prizes.length}枚 / AI${G.ai.prizes.length}枚）。バトル開始！`, "important");
-    await beginTurn(G.activeSide, null, sid);
+    await (G.activeSide, null, sid);
   }
 
   async function runPokemonCheckup(endingSideKey, sid) {
@@ -1133,6 +1169,8 @@ function hasRockFightingProtection(slot) {
     G.stadiumUsedThisTurn = false;
     G.fightingBonusThisTurn = 0;
     G.kieranDmgBonusThisTurn = 0;
+    G.rocketSupportUsedThisTurn = false;
+    G.attacksUsedThisTurn = 0;
     G.selectedHandUid = null;
     closeCardZoom();
     closeTrashModal();
@@ -1184,14 +1222,14 @@ function hasRockFightingProtection(slot) {
           G.phase = "play";
           addLog(`あなたは${G.player.active.card.name}をバトル場に出した。`, "info");
           G.turn += 1;
-          beginTurn(nextSide, prevSide, sid);
+          (nextSide, prevSide, sid);
         }
       })), false);
       return;
     }
 
     G.turn += 1;
-    await beginTurn(nextSide, prevSide, sid);
+    await (nextSide, prevSide, sid);
   }
 
   function endMatch(winnerSide, reason) {
@@ -1566,6 +1604,17 @@ function hasRockFightingProtection(slot) {
       addLog(`💫 こんらん判定：表！ワザが成功！`, "info");
     }
 
+// ロケット団のミュウツーex：パワーセーバー（場にロケット団が4匹以上いないとワザ不可）
+    if (atkSide.active.card.abilityType === "power_saver" || String(atkSide.active.card.abilityName || "").includes("パワーセーバー")) {
+      const rocketCnt = [atkSide.active, ...atkSide.bench].filter((sl) => sl && sl.card && String(sl.card.name || "").includes("ロケット団")).length;
+      if (rocketCnt < 4) {
+        if (attackerKey === "player") toast(`パワーセーバー：場にロケット団のポケモンが4匹以上いないためワザを使えません（現在${rocketCnt}匹）`);
+        aiBusy = false;
+        renderBattleArena();
+        return;
+      }
+    }
+    
     let dmg = Number(atk.damage) || 0;
    if (atk.name === "バーニングダーク") {
       const oppTaken = Math.max(0, 6 - defSide.prizes.length);
@@ -1664,10 +1713,18 @@ let weakText = "";
       }
     }
     
+    // イイネイヌ：アドレナパワー（悪エネありでダメージ+100）
+    if (dmg > 0 && (atkSide.active.card.abilityType === "adrena_power" || String(atkSide.active.card.abilityName || "").includes("アドレナパワー"))) {
+      const hasDark = (atkSide.active.energies || []).some((e) => e.type === "悪" || String(e.name || "").includes("悪") || String(e.name || "").includes("プリズム") || String(e.name || "").includes("レガシー"));
+      if (hasDark) dmg += 100;
+    }
+
     let weakText = "";
-    if (dmg > 0 && defSide.active.card.weakness && atkSide.active.card.type === defSide.active.card.weakness) {
+    const fairyZoneActive = defSide.active.card.type === "ドラゴン" && (hasActiveFieldAbility(atkSide, "fairy_zone", "フェアリーゾーン") || hasActiveFieldAbility(defSide, "fairy_zone", "フェアリーゾーン"));
+    const effectiveWeakness = fairyZoneActive ? "超" : defSide.active.card.weakness;
+    if (dmg > 0 && effectiveWeakness && atkSide.active.card.type === effectiveWeakness) {
       dmg *= 2;
-      weakText = "【弱点×2！】";
+      weakText = fairyZoneActive ? "【弱点×2！（フェアリーゾーン）】" : "【弱点×2！】";
     }
 
     await showActionCutin({
@@ -1861,8 +1918,12 @@ const swMode = getAttackSwitchOpponentMode(atk);
       if (G.turn === 1 && sideKey === G.firstSide && card.trainerEffect !== "carmine") { if (sideKey === "player") toast("先攻1ターン目はサポートを使えません"); return false; }
     }
 
+   // playTrainerCard 内の consumeCard に追加
     const consumeCard = () => {
-      if (card.category === "support") G.supporterUsedThisTurn = true;
+      if (card.category === "support") {
+        G.supporterUsedThisTurn = true;
+        if (String(card.name || "").includes("ロケット団")) G.rocketSupportUsedThisTurn = true;
+      }
       side.hand = side.hand.filter((c) => c.uid !== card.uid);
       side.discard.push(card);
     };
@@ -3216,6 +3277,8 @@ function useStadiumEffect(sideKey) {
     }
 
     if (eff === "stadium_levincia") {
+
+      
       const enes = side.discard.filter((c) => c.category === "energy" && (c.type === "雷" || String(c.name || "").includes("雷")) && !String(c.name || "").includes("ボルト"));
       if (enes.length === 0) return toast("トラッシュに基本雷エネルギーがありません");
       const maxTake = Math.min(2, enes.length);
@@ -3243,6 +3306,40 @@ function useStadiumEffect(sideKey) {
       openSelectModal(`🏟️ ${st.name}`, `トラッシュの基本雷エネ：${enes.length}枚（最大2枚まで手札へ）`, opts, true);
       return;
     }
+
+if (eff === "stadium_prism_tower") {
+      const rocketPokes = side.hand.filter((c) => c.category === "pokemon" && String(c.name || "").includes("ロケット団"));
+      if (rocketPokes.length === 0) return toast("手札に「ロケット団のポケモン」がありません");
+      if (side.deck.length === 0) return toast("山札が0枚です");
+      openSelectModal(`🗼 ${st.name}`, "トラッシュする「ロケット団のポケモン」を1枚選択（その後2枚ドロー）", rocketPokes.map((c) => ({
+        label: `🗑️ ${c.name}`,
+        photoUrl: c.photoUrl,
+        card: c,
+        onPick: () => {
+          const real = side.hand.find((x) => x.uid === c.uid);
+          if (real) {
+            side.hand = side.hand.filter((x) => x.uid !== real.uid);
+            side.discard.push(real);
+            const drawn = drawCards(side, 2);
+            G.stadiumUsedThisTurn = true;
+            addLog(`🗼 スタジアム「${st.name}」の効果で${real.name}をトラッシュし${drawn.length}枚ドロー！`, "trainer");
+            renderBattleArena();
+          }
+        }
+      })), true);
+      return;
+    }
+
+    if (eff === "stadium_rocket_factory") {
+      if (!G.rocketSupportUsedThisTurn) return toast("この番に「ロケット団のサポート」を使っていないため発動できません");
+      if (side.deck.length === 0) return toast("山札が0枚です");
+      const drawn = drawCards(side, 2);
+      G.stadiumUsedThisTurn = true;
+      addLog(`🏭 スタジアム「${st.name}」の効果で山札を${drawn.length}枚引いた！`, "trainer");
+      renderBattleArena();
+      return;
+    }
+  
     // 未対応の特殊スタジアムは使用ログを残して手動補助メニューを開く
     G.stadiumUsedThisTurn = true;
     addLog(`🏟️ スタジアム「${st.name}」の効果を使用（手動メニューで反映）`, "trainer");
@@ -3300,7 +3397,20 @@ function useStadiumEffect(sideKey) {
     iono_attach_hand_lightning: "番に何回でも：手札の基本雷エネをナンジャモのポケモンにつける（エレキストリーマー）",
     flash_draw6: "番に1回：自身の基本雷エネ1トラッシュ→手札6枚まで引く（フラッシュドロー）",
     luna_cycle: "番に1回：場にソルロックがいれば手札の基本闘エネ1トラッシュ→3枚引く（ルナサイクル）",
-    boss_switch: "進化時に1回：相手ベンチ1匹をバトル場へ呼び出す（どすこいキャッチャー）"
+   boss_switch: "進化時に1回：相手ベンチ1匹をバトル場へ呼び出す（どすこいキャッチャー）",
+    charge_up_self: "番に1回：トラッシュの基本エネ1枚を自身につける（チャージアップ）",
+    rookie_exp: "ベンチ出し時：手札の基本闘エネ2枚まで自身につける（けいけんそく）",
+    adrena_brain: "番に1回：悪エネありで自分場のダメカン3個まで相手へ移動（アドレナブレイン）",
+    boom_drum: "番に1回：バトル場がお祭りおんどなら好きなカード1枚サーチ（どんどんたいこ）",
+    intrepid_sword: "番に1回：山札上3枚見て鋼エネを自身につけ残りを手札へ＋番終了（ふとうのつるぎ）",
+    adrena_power: "常時：悪エネありで最大HP+100＆ダメージ+100（アドレナパワー）",
+    power_saver: "常時：場にロケット団が4匹以上いないとワザ不可（パワーセーバー）",
+    fairy_zone: "常時：相手のドラゴンポケモン全員の弱点が超になる（フェアリーゾーン）",
+    resist_veil: "常時：自分のベンチのロケット団全員は相手ワザ効果無効（レジストヴェール）",
+    flower_curtain: "常時：自分の非ルールベンチは相手ワザダメージ無効（はなのカーテン）",
+    freezing_shroud: "常時：ポケモンチェックごとに他の特性持ち全員に10ダメ（いてつくとばり）",
+    festival_lead: "常時：場にスタジアムがあれば1ターンに2回ワザが使える（お祭りおんど）",
+    damp_lock: "常時：お互いの自爆系特性（カースドボム等）を無効化（しめりけ）"
   };
 
   /* 盤面の自分のポケモンの特性を使う（1匹につき1ターン1回・進化すると再使用可） */
@@ -3399,6 +3509,176 @@ function useStadiumEffect(sideKey) {
           renderBattleArena();
         }
       })), true);
+      return;
+    }
+
+// ロケット団のワナイダー：チャージアップ（トラッシュの基本エネ1枚を自身へ）
+    if (eff === "charge_up_self") {
+      const isBasicEne = (c) => c && c.category === "energy" && !/(ボルト|ロック|ロケット団エネルギー|グロウ|プリズム|レガシー|特殊|ジェット|ルミナス|ネオアッパー|ミスト|ダブルターボ)/.test(String(c.name || ""));
+      const enes = side.discard.filter(isBasicEne);
+      if (enes.length === 0) return toast("トラッシュに基本エネルギーがありません");
+      const uMap = new Map();
+      enes.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
+      openSelectModal(`✨ 特性「${abName}」`, `${card.name}につけるトラッシュの基本エネルギーを選択`, [...uMap.values()].map((c) => ({
+        label: `🔋 ${c.name}`,
+        photoUrl: c.photoUrl,
+        card: c,
+        onPick: () => {
+          const real = side.discard.find((x) => x.name === c.name && isBasicEne(x));
+          if (real) {
+            side.discard = side.discard.filter((x) => x.uid !== real.uid);
+            slot.energies.push(real);
+            markUsed();
+            addLog(`✨ ${card.name}の特性「${abName}」でトラッシュから${real.name}をつけた！`, "trainer");
+            renderBattleArena();
+          }
+        }
+      })), true);
+      return;
+    }
+
+    // ガチグマアカツキ：けいけんそく（手札から基本闘エネ2枚まで自身へ）
+    if (eff === "rookie_exp") {
+      const isBasicFight = (c) => c && c.category === "energy" && (c.type === "闘" || String(c.name || "").includes("闘")) && !/(ロック|特殊)/.test(String(c.name || ""));
+      const enes = side.hand.filter(isBasicFight);
+      if (enes.length === 0) return toast("手札に基本闘エネルギーがありません");
+      const attachFight = (cnt) => {
+        let attached = 0;
+        for (let i = 0; i < cnt; i++) {
+          const real = side.hand.find(isBasicFight);
+          if (!real) break;
+          side.hand = side.hand.filter((x) => x.uid !== real.uid);
+          slot.energies.push(real);
+          attached++;
+        }
+        if (attached > 0) {
+          markUsed();
+          addLog(`✨ ${card.name}の特性「${abName}」で手札の基本闘エネ${attached}枚をつけた！`, "trainer");
+          renderBattleArena();
+        }
+      };
+      const opts = [];
+      if (enes.length >= 2) opts.push({ label: "✊ 基本闘エネルギーを2枚つける", photoUrl: enes[0].photoUrl, card: enes[0], onPick: () => attachFight(2) });
+      opts.push({ label: "✊ 基本闘エネルギーを1枚つける", photoUrl: enes[0].photoUrl, card: enes[0], onPick: () => attachFight(1) });
+      openSelectModal(`✨ 特性「${abName}」`, `${card.name}につける基本闘エネルギーの枚数を選択`, opts, true);
+      return;
+    }
+
+    // マシマシラ：アドレナブレイン（悪エネありで自分場のダメカン3個まで相手へ移動）
+    if (eff === "adrena_brain") {
+      const hasDark = (slot.energies || []).some((e) => e.type === "悪" || String(e.name || "").includes("悪") || String(e.name || "").includes("プリズム") || String(e.name || "").includes("レガシー"));
+      if (!hasDark) return toast("このポケモンに悪エネルギーがついていません");
+      const hurtSelf = [side.active, ...side.bench].filter((sl) => sl && sl.damage > 0);
+      if (hurtSelf.length === 0) return toast("自分の場にダメージを受けているポケモンがいません");
+      const oppTargets = [G.ai.active, ...G.ai.bench].filter(Boolean);
+      if (oppTargets.length === 0) return toast("相手の場にポケモンがいません");
+
+      const pickOppTarget = (fromSlot, moveDmg) => {
+        openSelectModal(`✨ アドレナブレイン（${moveDmg}ダメージ移動）`, "ダメカンをのせ替える相手のポケモンを選択", oppTargets.map((toSlot) => ({
+          label: `${toSlot === G.ai.active ? "【相手バトル】" : "【相手ベンチ】"}${toSlot.card.name}（HP ${getMaxHp(toSlot) - toSlot.damage}/${getMaxHp(toSlot)}）`,
+          photoUrl: toSlot.card.photoUrl,
+          card: toSlot.card,
+          onPick: () => {
+            if (toSlot !== G.ai.active && isBattleColosseumActive()) {
+              return toast("バトルコロシアムの効果で相手のベンチポケモンにはダメカンをのせられません");
+            }
+            fromSlot.damage = Math.max(0, fromSlot.damage - moveDmg);
+            toSlot.damage += moveDmg;
+            markUsed();
+            addLog(`✨ ${card.name}の特性「${abName}」で${fromSlot.card.name}から相手の${toSlot.card.name}へダメカン${moveDmg / 10}個（${moveDmg}ダメ）をのせ替えた！`, "attack");
+            if (toSlot.damage >= getMaxHp(toSlot)) {
+              const prizeTake = Number(toSlot.card.prizeCount) || 1;
+              const isAiAct = toSlot === G.ai.active;
+              if (isAiAct) G.ai.active = null;
+              else G.ai.bench = G.ai.bench.filter((x) => x !== toSlot);
+              G.ai.discard.push(...toSlot.stack, ...toSlot.energies);
+              if (toSlot.tool) G.ai.discard.push(toSlot.tool);
+              const taken = [];
+              for (let i = 0; i < prizeTake && side.prizes.length > 0; i++) {
+                const pr = side.prizes.shift();
+                side.hand.push(pr);
+                taken.push(pr);
+              }
+              if (taken.length > 0 && typeof enqueuePlayerHandShowcase === "function") {
+                enqueuePlayerHandShowcase(taken, `🏆 サイド獲得（${taken.length}枚）`);
+              }
+              addLog(`💀 相手の${toSlot.card.name}がきぜつ！サイドを${taken.length}枚取った！`, "ko");
+              if (side.prizes.length === 0) { renderBattleArena(); endMatch("player", "サイドをすべて取り切った！"); return; }
+              if (isAiAct) {
+                if (G.ai.bench.length === 0) { renderBattleArena(); endMatch("player", "相手の場にポケモンがいなくなった！"); return; }
+                G.ai.active = G.ai.bench.shift();
+                addLog(`相手は${G.ai.active.card.name}をバトル場に出した。`, "info");
+              }
+            }
+            renderBattleArena();
+          }
+        })), true);
+      };
+
+      openSelectModal(`✨ 特性「${abName}」`, "ダメカンを取り除く自分のポケモンを選択", hurtSelf.map((fromSlot) => ({
+        label: `${fromSlot === side.active ? "【バトル場】" : "【ベンチ】"}${fromSlot.card.name}（-${fromSlot.damage}ダメ）`,
+        photoUrl: fromSlot.card.photoUrl,
+        card: fromSlot.card,
+        onPick: () => {
+          const maxCnt = Math.min(3, Math.floor(fromSlot.damage / 10));
+          if (maxCnt <= 1) { pickOppTarget(fromSlot, 10); return; }
+          const cntOpts = [];
+          for (let c = maxCnt; c >= 1; c--) {
+            cntOpts.push({ label: `🔮 ダメカン ${c}個（${c * 10}ダメージ）移動`, onPick: () => pickOppTarget(fromSlot, c * 10) });
+          }
+          openSelectModal(`✨ アドレナブレイン（${fromSlot.card.name}）`, "移動するダメカンの個数を選択", cntOpts, true);
+        }
+      })), true);
+      return;
+    }
+
+    // パチンキー：どんどんたいこ（バトル場がお祭りおんどなら好きなカード1枚サーチ）
+    if (eff === "boom_drum") {
+      const act = side.active;
+      const hasFestivalLead = act && act.card && (act.card.abilityType === "festival_lead" || String(act.card.abilityName || "").includes("お祭りおんど"));
+      if (!hasFestivalLead) return toast("バトルポケモンが特性「お祭りおんど」を持っていないため使えません");
+      if (side.deck.length === 0) return toast("山札が0枚です");
+      const uMap = new Map();
+      side.deck.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
+      openSelectModal(`🥁 特性「${abName}」`, "山札から手札に加えるカードを1枚選択", [...uMap.values()].map((c) => ({
+        label: c.name,
+        photoUrl: c.photoUrl,
+        card: c,
+        onPick: () => {
+          const real = side.deck.find((x) => x.name === c.name);
+          if (real) {
+            side.deck = side.deck.filter((x) => x.uid !== real.uid);
+            side.hand.push(real);
+            shuffle(side.deck);
+            markUsed();
+            if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], `🥁 ${abName}`);
+            addLog(`🥁 ${card.name}の特性「${abName}」で${real.name}を手札に加えた！`, "trainer");
+            renderBattleArena();
+          }
+        }
+      })), true);
+      return;
+    }
+
+    // ザシアンV：ふとうのつるぎ（山札上3枚見て鋼エネ加速＋残り手札＋番終了）
+    if (eff === "intrepid_sword") {
+      if (side.deck.length === 0) return toast("山札が0枚です");
+      const top3 = side.deck.slice(0, 3);
+      side.deck = side.deck.slice(top3.length);
+      const isSteel = (c) => c && c.category === "energy" && (c.type === "鋼" || String(c.name || "").includes("鋼") || String(c.name || "").includes("プリズム") || String(c.name || "").includes("レガシー"));
+      const attached = [];
+      const toHand = [];
+      top3.forEach((c) => {
+        if (isSteel(c)) { slot.energies.push(c); attached.push(c); }
+        else { side.hand.push(c); toHand.push(c); }
+      });
+      markUsed();
+      if (toHand.length > 0 && typeof enqueuePlayerHandShowcase === "function") {
+        enqueuePlayerHandShowcase(toHand, `⚔️ ${abName}（手札へ）`);
+      }
+      addLog(`⚔️ ${card.name}の特性「${abName}」発動！鋼エネ${attached.length}枚をつけ、${toHand.length}枚を手札に加えて番を終了！`, "trainer");
+      renderBattleArena();
+      setTimeout(() => { if (typeof endTurn === "function") endTurn(); }, 650);
       return;
     }
    
