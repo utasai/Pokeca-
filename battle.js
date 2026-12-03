@@ -5762,12 +5762,25 @@ if (eff === "iono_attach_hand_lightning") {
           accent: "trainer",
           duration: 1350
         }, sid);
-      } else {
+     } else {
         await wait(pace(450));
       }
     }
   }
-function openSelectZoom(items, idx) {
+
+  window.openHandZoom = function openHandZoom(idx) {
+    if (!G || !G.player || !G.player.hand || G.player.hand.length === 0) return;
+    zoomState = {
+      mode: "hand",
+      idx: Math.max(0, Math.min(G.player.hand.length - 1, Number(idx) || 0)),
+      owner: "player",
+      list: G.player.hand
+    };
+    renderCardZoom();
+    document.getElementById("btlHandZoomOverlay").classList.add("is-open");
+  };
+
+  function openSelectZoom(items, idx) {
     if (!items || items.length === 0) return;
     zoomState = {
       mode: "select",
