@@ -4207,20 +4207,20 @@ const swMode = getAttackSwitchOpponentMode(atk);
     return { label: "🎒 このグッズを使う", disabled: false };
   }
 
-  function openHandZoom(idx) {
-    if (!G || !G.player.hand || G.player.hand.length === 0) return;
+   function openHandZoom(idx) {
+    if (!G || !G.player || !G.player.hand || G.player.hand.length === 0) return;
     zoomState = {
       mode: "hand",
-      idx: Math.max(0, Math.min(G.player.hand.length - 1, idx)),
+      idx: Math.max(0, Math.min(G.player.hand.length - 1, Number(idx) || 0)),
       owner: "player",
-      list: []
+      list: G.player.hand
     };
     renderCardZoom();
     document.getElementById("btlHandZoomOverlay").classList.add("is-open");
   }
 
-  function openFieldZoom(targetSlot, ownerKey) {
-    if (!G || !targetSlot) return;
+  function openSelectZoom(items, idx) {
+    if (!items || items.length === 0) return;
     if (ownerKey === "ai" && G.phase === "setup" && !G.aiRevealed) return;
     const side = G[ownerKey];
     if (!side) return;
