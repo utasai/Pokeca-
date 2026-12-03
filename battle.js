@@ -3863,30 +3863,52 @@ const swMode = getAttackSwitchOpponentMode(atk);
       await runAiAbilities(sid);
       if (!isSessionAlive(sid) || G.phase !== "play") return;
 
-    // 2. サポート使用
-      if (isSessionAlive(sid) && !G.supporterUsedThisTurn) {
+   // 2. サポート使用
+      if (isSessionAlive(sid) && G.phase === "play" && G.activeSide === "ai" && !G.supporterUsedThisTurn) {
         const isAiFirstT1 = G.turn === 1 && G.firstSide === "ai";
         let chosenSup = null;
 
         if (isAiFirstT1) {
-          // 先攻1ターン目はゼイユのみ使用可
           const carmine = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "carmine");
           if (carmine && ai.deck.length >= 5) chosenSup = carmine;
         } else {
-          const arven = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "arven");
-          const boss = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "boss");
-          const wally = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "wally_comp");
-          const canari = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "canari");
-          const lana = ai.hand.find((c) => c.category === "support" && c.trainerEffect === "lana_aid");
+          const findSup = (effKey) => ai.hand.find((c) => c.category === "support" && c.trainerEffect === effKey);
+          const proton = findSup("rocket_proton");
+          const athena = findSup("rocket_athena");
+          const apollo = findSup("rocket_apollo");
+          const giovanni = findSup("rocket_giovanni");
+          const gypso = findSup("roseanne_backup_v");
+          const tarragon = findSup("tarragon");
+          const morty = findSup("morty_conviction");
+          const kieran = findSup("kieran");
+          const gladion = findSup("gladion_decisive");
+          const arven = findSup("arven");
+          const boss = findSup("boss");
+          const wally = findSup("wally_comp");
+          const canari = findSup("canari");
+          const lana = findSup("lana_aid");
           const drawSup = ai.hand.find((c) => c.category === "support" && ["lillie_det", "draw7_discard", "iono", "judge", "carmine", "draw3"].includes(c.trainerEffect));
 
           const hurtMega = [ai.active, ...ai.bench].some((sl) => sl && sl.damage >= 80 && String(sl.card.name || "").includes("メガ"));
+          const aiBoard = [ai.active, ...ai.bench].filter(Boolean);
+          const allRocket = aiBoard.length > 0 && aiBoard.every((sl) => String(sl.card.name || "").includes("ロケット団"));
+          const athenaTarget = allRocket ? 8 : 5;
+
           if (wally && hurtMega) chosenSup = wally;
+          else if (proton && ai.bench.length <= 3 && ai.deck.some((c) => c.category === "pokemon" && (c.stage || "たね") === "たね" && String(c.name || "").includes("ロケット団"))) chosenSup = proton;
+          else if (athena && (ai.hand.length - 1) <= athenaTarget - 2 && ai.deck.length > 0) chosenSup = athena;
+          else if (gypso && ai.deck.some((c) => c.category === "pokemon" && /(VMAX|VSTAR|V\b|Ｖ)/.test(String(c.name || "")))) chosenSup = gypso;
           else if (arven && ai.deck.some((c) => c.category === "goods" || c.category === "tool")) chosenSup = arven;
           else if (canari && ai.hand.length >= 2 && ai.deck.some((c) => c.category === "pokemon" && c.type === "雷")) chosenSup = canari;
+          else if (tarragon && ai.hand.length >= 2 && ai.discard.some((c) => c.category === "pokemon" || c.category === "energy")) chosenSup = tarragon;
+          else if (morty && ai.hand.length >= 2 && G.player.bench.length >= 3 && ai.deck.length >= 3) chosenSup = morty;
+          else if (apollo && G.player.hand.length >= 5 && ai.hand.length <= 4) chosenSup = apollo;
           else if (lana && ai.discard.some((c) => c.category === "energy" || (c.category === "pokemon" && (Number(c.prizeCount) || 1) === 1))) chosenSup = lana;
           else if (drawSup && ai.hand.length <= 4) chosenSup = drawSup;
-          else if (boss && G.player.bench.length > 0 && ai.active && ai.active.energies.length >= 1) chosenSup = boss;
+          else if (giovanni && ai.active && String(ai.active.card.name || "").includes("ロケット団") && ai.bench.length > 0 && G.player.bench.length > 0) chosenSup = giovanni;
+          else if (boss && G.player.bench.length > 0 && ai.active && getEffectiveEnergyCount(ai.active) >= 1) chosenSup = boss;
+          else if (kieran && ai.active) chosenSup = kieran;
+          else if (gladion && ai.prizes.length > 0 && ai.hand.length <= 3) chosenSup = gladion;
           else if (drawSup && ai.hand.length <= 6 && !ai.hand.some((c) => c.category === "energy")) chosenSup = drawSup;
         }
 
@@ -4023,7 +4045,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
 
       // ★4.5 特性発動②（新しく進化したポケモンの特性を発動）
       await runAiAbilities(sid);
-      if (!isSessionAlive(sid) || G.phase !== "play") return;
+      if (!isSessionAlive(sid) || !G || G.phase !== "play" || G.activeSide !== "ai") return;
 
       // 5. エネルギー付与
       const ene = ai.hand.find((c) => c.category === "energy");
@@ -4921,15 +4943,17 @@ if (eff === "stadium_prism_tower") {
     const alive = () => (sid == null || typeof isSessionAlive !== "function" || isSessionAlive(sid)) && G && G.phase === "play";
     const side = G.ai;
     const lockColorless = !!(G.stadium && (G.stadium.trainerEffect === "stadium_lock_colorless" || String(G.stadium.name || "").includes("ロケット団の監視塔")));
-    const abPrio = (sl) => {
+   const abPrio = (sl) => {
       const t = sl && sl.card ? sl.card.abilityType : "";
-      if (t === "iono_attach_hand_lightning") return 0; // エネ加速を最優先（タイカイデン連携用）
-      if (t === "luna_cycle" || t === "flash_draw6") return 1;
+      if (t === "iono_attach_hand_lightning" || t === "charge_up_self" || t === "rookie_exp") return 0;
+      if (t === "boom_drum" || t === "luna_cycle" || t === "flash_draw6") return 1;
+      if (t === "intrepid_sword") return 3; // 番が終了するため必ず最後
       return 2;
     };
     const slots = [side.active, ...side.bench].filter(Boolean).sort((a, b) => abPrio(a) - abPrio(b));
 
     for (const slot of slots) {
+      if (!alive() || G.phase !== "play" || G.activeSide !== "ai") return;
       if (!alive()) return;
       const card = slot.card;
       if (!card) continue;
@@ -5032,6 +5056,147 @@ if (eff === "iono_attach_hand_lightning") {
             acted = true;
           }
         }
+} else if (eff === "charge_up_self") {
+        // ロケット団のワナイダー：チャージアップ（トラッシュの基本エネ1枚を自身へ）
+        const isBasicEne = (c) =>
+          c && c.category === "energy" &&
+          !/(ボルト|ロック|ロケット団エネルギー|グロウ|プリズム|レガシー|特殊|ジェット|ルミナス|ネオアッパー|ミスト|ダブルターボ)/.test(String(c.name || ""));
+        const ene = side.discard.find(isBasicEne);
+        if (ene) {
+          side.discard = side.discard.filter((x) => x.uid !== ene.uid);
+          slot.energies.push(ene);
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」でトラッシュから${ene.name}をつけた！`, "trainer");
+          acted = true;
+        }
+      } else if (eff === "rookie_exp") {
+        // ガチグマアカツキ：けいけんそく（ベンチに出した番に手札の基本闘エネ2枚まで自身へ）
+        if (slot !== side.active && slot.playedTurn === G.turn) {
+          const isBasicFight = (c) =>
+            c && c.category === "energy" &&
+            (c.type === "闘" || String(c.name || "").includes("闘")) &&
+            !/(ロック|特殊)/.test(String(c.name || ""));
+          let attached = 0;
+          for (let i = 0; i < 2; i++) {
+            const ene = side.hand.find(isBasicFight);
+            if (!ene) break;
+            side.hand = side.hand.filter((x) => x.uid !== ene.uid);
+            slot.energies.push(ene);
+            attached++;
+          }
+          if (attached > 0) {
+            slot.abilityUsedKey = usedKey;
+            addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で手札の基本闘エネ${attached}枚をつけた！`, "trainer");
+            acted = true;
+          }
+        }
+      } else if (eff === "adrena_brain") {
+        // マシマシラ：アドレナブレイン（悪エネありで自分場のダメカン3個まで相手へ移動）
+        const hasDark = (slot.energies || []).some((e) => e.type === "悪" || String(e.name || "").includes("悪") || String(e.name || "").includes("プリズム") || String(e.name || "").includes("レガシー"));
+        const hurtSelf = [side.active, ...side.bench].filter((sl) => sl && sl.damage >= 10).sort((a, b) => b.damage - a.damage);
+        const colosseumOn = typeof isBattleColosseumActive === "function" && isBattleColosseumActive();
+        const oppTargets = [G.player.active, ...(colosseumOn ? [] : G.player.bench)].filter(Boolean);
+
+        if (hasDark && hurtSelf.length > 0 && oppTargets.length > 0) {
+          const fromSlot = hurtSelf[0];
+          const moveDmg = Math.min(30, Math.floor(fromSlot.damage / 10) * 10);
+          // 倒しきれる相手、またはバトル場を優先
+          oppTargets.sort((a, b) => {
+            const aKill = (getMaxHp(a) - a.damage) <= moveDmg ? 1000 : 0;
+            const bKill = (getMaxHp(b) - b.damage) <= moveDmg ? 1000 : 0;
+            return (bKill + (b === G.player.active ? 50 : 0)) - (aKill + (a === G.player.active ? 50 : 0));
+          });
+          const toSlot = oppTargets[0];
+          fromSlot.damage = Math.max(0, fromSlot.damage - moveDmg);
+          toSlot.damage += moveDmg;
+          slot.abilityUsedKey = usedKey;
+          addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${fromSlot.card.name}からあなたの${toSlot.card.name}へダメカン${moveDmg / 10}個（${moveDmg}ダメ）をのせ替えた！`, "attack");
+          acted = true;
+
+          if (toSlot.damage >= getMaxHp(toSlot)) {
+            let prizeTake = Number(toSlot.card.prizeCount) || 1;
+            const hasLegacy = (toSlot.energies || []).some((e) => String(e.name || "").includes("レガシー"));
+            if (hasLegacy && !G.playerLegacyUsed) {
+              prizeTake = Math.max(0, prizeTake - 1);
+              G.playerLegacyUsed = true;
+              addLog(`🌈 レガシーエネルギーの効果で、相手がとるサイドが1枚少なくなった！`, "important");
+            }
+            const wasPlayerAct = toSlot === G.player.active;
+            if (wasPlayerAct) G.player.active = null;
+            else G.player.bench = G.player.bench.filter((x) => x !== toSlot);
+            G.player.discard.push(...toSlot.stack, ...toSlot.energies);
+            if (toSlot.tool) G.player.discard.push(toSlot.tool);
+
+            for (let i = 0; i < prizeTake && side.prizes.length > 0; i++) {
+              side.hand.push(side.prizes.shift());
+            }
+            addLog(`💀 あなたの${toSlot.card.name}がきぜつ！AIはサイドを${prizeTake}枚取った！`, "ko");
+            renderBattleArena();
+
+            if (side.prizes.length === 0) { endMatch("ai", "AIがサイドをすべて取り切った！"); return; }
+            if (!G.player.active && G.player.bench.length === 0) { endMatch("ai", "あなたの場にポケモンがいなくなった！"); return; }
+            if (wasPlayerAct) {
+              G.phase = "chooseActive";
+              aiBusy = false;
+              renderBattleArena();
+              openSelectModal("次のバトルポケモンを選択", "ベンチからバトル場に出すポケモンを選んでください", G.player.bench.map((sl, i) => ({
+                label: `${sl.card.name}（HP ${getMaxHp(sl) - sl.damage}/${getMaxHp(sl)}・エネ${sl.energies.length}）`,
+                photoUrl: sl.card.photoUrl,
+                onPick: () => {
+                  G.player.active = G.player.bench.splice(i, 1)[0];
+                  G.phase = "play";
+                  addLog(`あなたは${G.player.active.card.name}をバトル場に出した。`, "info");
+                  renderBattleArena();
+                  if (G.activeSide === "ai" && isSessionAlive(sid)) runAiTurn(sid);
+                }
+              })), false);
+              return;
+            }
+          }
+        }
+      } else if (eff === "boom_drum") {
+        // パチンキー：どんどんたいこ（バトル場がお祭りおんどなら好きなカード1枚サーチ）
+        const act = side.active;
+        const hasFestivalLead = act && act.card && (act.card.abilityType === "festival_lead" || String(act.card.abilityName || "").includes("お祭りおんど"));
+        if (hasFestivalLead && side.deck.length > 0) {
+          const hasEne = side.hand.some((c) => c.category === "energy");
+          const chosen =
+            (!G.stadium ? side.deck.find((c) => c.category === "stadium") : null) ||
+            (!hasEne ? side.deck.find((c) => c.category === "energy") : null) ||
+            side.deck.find((c) => c.category === "support") ||
+            side.deck[0];
+          if (chosen) {
+            side.deck = side.deck.filter((x) => x.uid !== chosen.uid);
+            side.hand.push(chosen);
+            shuffle(side.deck);
+            slot.abilityUsedKey = usedKey;
+            addLog(`🤖🥁 相手の${card.name}が特性「${abName}」で山札からカードを1枚手札に加えた！`, "trainer");
+            acted = true;
+          }
+        }
+      } else if (eff === "intrepid_sword") {
+        // ザシアンV：ふとうのつるぎ（この番ワザを使えないときのみ発動し、鋼エネ加速＋手札補充して番終了）
+        const act = side.active;
+        const canAttackNow = !(G.turn === 1 && G.firstSide === "ai") && act && act.cantAttackTurn !== G.turn &&
+          (act.card.attacks || []).some((a) => getEffectiveEnergyCount(act) >= (Number(a.cost) || 0));
+        if (!canAttackNow && side.deck.length > 0) {
+          const top3 = side.deck.slice(0, 3);
+          side.deck = side.deck.slice(top3.length);
+          const isSteel = (c) => c && c.category === "energy" && (c.type === "鋼" || String(c.name || "").includes("鋼") || String(c.name || "").includes("プリズム") || String(c.name || "").includes("レガシー"));
+          let attCnt = 0;
+          top3.forEach((c) => {
+            if (isSteel(c)) { slot.energies.push(c); attCnt++; }
+            else side.hand.push(c);
+          });
+          slot.abilityUsedKey = usedKey;
+          G.aiEndedBySword = true;
+          addLog(`🤖⚔️ 相手の${card.name}が特性「${abName}」発動！鋼エネ${attCnt}枚をつけ、残りを手札に加えて番を終了した！`, "trainer");
+          renderBattleArena();
+          await wait(pace(550));
+          if (isSessionAlive(sid) && G.phase === "play") await endTurn();
+          return;
+        }
+      } else if (eff === "draw1" || eff === "draw2") {
       } else if (eff === "draw1" || eff === "draw2") {
       
       else if (eff === "draw1" || eff === "draw2") {
@@ -5333,11 +5498,20 @@ if (eff === "iono_attach_hand_lightning") {
     while (alive() && guard++ < 8) {
       const card = ai.hand.find((c) => {
         if (c.category !== "goods") return false;
-        if (c.trainerEffect === "pokepad" || c.trainerEffect === "fight_gong") return true;
+        if (["pokepad", "fight_gong", "rocket_receiver", "bug_catching_set"].includes(c.trainerEffect)) return true;
         if (c.trainerEffect === "max_rod") {
           const recCnt = ai.discard.filter((d) => d.category === "pokemon" || isBasicEne(d)).length;
           const handDry = !ai.hand.some((h) => h.category === "pokemon" || h.category === "energy");
           return recCnt >= 2 || (recCnt >= 1 && handDry);
+        }
+        if (c.trainerEffect === "secret_box") {
+          return ai.hand.length >= 4 && ai.deck.some((d) => ["goods", "tool", "support", "stadium"].includes(d.category));
+        }
+        if (c.trainerEffect === "tool_scrapper") {
+          return [G.player.active, ...G.player.bench].some((sl) => sl && sl.tool);
+        }
+        if (c.trainerEffect === "sacred_ash") {
+          return ai.discard.filter((d) => d.category === "pokemon").length >= 3;
         }
         return false;
       });
@@ -5446,6 +5620,22 @@ if (eff === "iono_attach_hand_lightning") {
             if (ai.active && ai.active.damage > 0) score = 55;
           } else if (eff === "stadium_energy_hand") {
             if (ai.deck.some((c) => c.category === "energy")) score = 70;
+            } else if (eff === "stadium_prism_tower" || String(st.name || "").includes("プリズムタワー")) {
+            const rocketHandCnt = ai.hand.filter((c) => c.category === "pokemon" && String(c.name || "").includes("ロケット団")).length;
+            if (rocketHandCnt >= 2 && ai.deck.length >= 2) score = 85;
+            else if (rocketHandCnt >= 1 && ai.hand.length <= 3 && ai.deck.length >= 2) score = 65;
+          } else if (eff === "stadium_rocket_factory" || String(st.name || "").includes("ファクトリー")) {
+            if (G.rocketSupportUsedThisTurn && ai.deck.length >= 2) score = 95;
+            else if (ai.hand.some((c) => c.category === "support" && String(c.name || "").includes("ロケット団"))) score = 75;
+          } else if (eff === "stadium_battle_colosseum" || String(st.name || "").includes("バトルコロシアム")) {
+            const oppHasMunki = [G.player.active, ...G.player.bench].some((sl) => sl && sl.card && (sl.card.abilityType === "adrena_brain" || String(sl.card.name || "").includes("マシマシラ")));
+            if (oppHasMunki) score = 90;
+            else if (G.stadium && G.stadium.trainerEffect !== "stadium_battle_colosseum") score = 40;
+          } else if (eff === "stadium_festival" || String(st.name || "").includes("お祭り会場")) {
+            const hasFestLead = aiBoard.some((sl) => sl.card && (sl.card.abilityType === "festival_lead" || String(sl.card.abilityName || "").includes("お祭りおんど")));
+            const actStatus = ai.active && ai.active.status && (ai.active.status.poison || ai.active.status.burn || ai.active.status.special);
+            if (hasFestLead || actStatus) score = 90;
+          } else if (!G.stadium) {
           } else if (!G.stadium) {
             score = 25;
           }
@@ -5533,6 +5723,25 @@ if (eff === "iono_attach_hand_lightning") {
         }
       }
     } else if (eff === "stadium_energy_hand") {
+      } else if (eff === "stadium_prism_tower" || String(st.name || "").includes("プリズムタワー")) {
+      const rocketPokes = ai.hand.filter((c) => c.category === "pokemon" && String(c.name || "").includes("ロケット団"));
+      if (rocketPokes.length > 0 && ai.deck.length > 0) {
+        const trashOne = rocketPokes[0];
+        ai.hand = ai.hand.filter((x) => x.uid !== trashOne.uid);
+        ai.discard.push(trashOne);
+        const drawn = drawCards(ai, 2);
+        G.stadiumUsedThisTurn = true;
+        usedDetail = `${trashOne.name}をトラッシュし${drawn.length}枚ドロー`;
+        addLog(`🤖🗼 相手がスタジアム「${st.name}」の効果で${trashOne.name}をトラッシュし${drawn.length}枚ドロー！`, "trainer");
+      }
+    } else if (eff === "stadium_rocket_factory" || String(st.name || "").includes("ファクトリー")) {
+      if (G.rocketSupportUsedThisTurn && ai.deck.length > 0) {
+        const drawn = drawCards(ai, 2);
+        G.stadiumUsedThisTurn = true;
+        usedDetail = `山札から${drawn.length}枚ドロー`;
+        addLog(`🤖🏭 相手がスタジアム「${st.name}」の効果で${drawn.length}枚ドロー！`, "trainer");
+      }
+    }
       const ene = ai.deck.find((c) => c.category === "energy");
       if (ene) {
         ai.deck = ai.deck.filter((x) => x.uid !== ene.uid);
