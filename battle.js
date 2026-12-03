@@ -7556,11 +7556,15 @@ function openSelectZoom(items, idx) {
       document.getElementById("btlDrawOverlay").classList.remove("is-open", "is-to-hand");
     });
 
+    var closeTrashModal = typeof closeTrashModal === "function" ? closeTrashModal : function () {
+      const m = document.getElementById("btlTrashModal");
+      if (m) m.classList.remove("is-open", "open", "show");
+    };
+
     document.getElementById("btlCloseTrashBtn").addEventListener("click", closeTrashModal);
     document.getElementById("btlTrashModal").addEventListener("click", (e) => {
       if (e.target.id === "btlTrashModal") closeTrashModal();
     });
-
     document.getElementById("btlHandZoomOverlay").addEventListener("click", (e) => {
       if (e.target.id === "btlHandZoomOverlay") closeCardZoom();
     });
