@@ -3830,7 +3830,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
     return { ok: true, summary: card.effectText || "カードを使用" };
   }
 
- /* ================= オフラインAI思考ルーチン ================= */
+/* ================= オフラインAI思考ルーチン ================= */
   async function runAiTurn(sid) {
     if (!isSessionAlive(sid) || G.phase !== "play" || G.activeSide !== "ai" || aiBusy) return;
     aiBusy = true;
@@ -3862,9 +3862,9 @@ const swMode = getAttackSwitchOpponentMode(atk);
 
       // ★1.5 特性発動①（サポート・グッズ前にドロー／サーチ系を発動）
       await runAiAbilities(sid);
-      if (!isSessionAlive(sid) || G.phase !== "play") return;
+      if (!isSessionAlive(sid) || !G || G.phase !== "play" || G.activeSide !== "ai") return;
 
-   // 2. サポート使用
+      // 2. サポート使用
       if (isSessionAlive(sid) && G.phase === "play" && G.activeSide === "ai" && !G.supporterUsedThisTurn) {
         const isAiFirstT1 = G.turn === 1 && G.firstSide === "ai";
         let chosenSup = null;
@@ -3932,7 +3932,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
       // 3. グッズ・どうぐ使用（★ふうせん優先装着に対応）
       const aiGoodsEffects = ["rare_candy", "search_basic", "search_poffin", "energy_search", "recover_discard", "super_rod", "energy_retrieval", "pal_pad", "energy_switch", "heal30", "search_pokemon"];
       for (let g = 0; g < 5; g++) {
-        if (!isSessionAlive(sid) || G.phase !== "play") return;
+        if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
 
         const aiBoardSlots = [
           ai.active ? { sl: ai.active, sel: "#btlAiActive .btl-pkm-card", isAct: true } : null,
@@ -3946,7 +3946,6 @@ const swMode = getAttackSwitchOpponentMode(atk);
           if (freeSlots.length === 0) break;
           const isBalloon = t.trainerEffect === "tool_retreat2" || String(t.name || "").includes("ふうせん");
           if (isBalloon) {
-            // ふうせん：にげるエネ1以上のポケモン優先（バトル場 → にげるが重いベンチ）
             const cands = freeSlots.filter((x) => getRetreatCost(x.sl) >= 1);
             if (cands.length > 0) {
               cands.sort((a, b) => {
@@ -3957,15 +3956,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
               pickedTarget = cands[0];
               break;
             }
-      // 新グッズ（ポケパッド・ファイトゴング・つりざおMAX）を使用
-      await runAiExtraGoods(sid);
-      if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
-
-      // スタジアムを場に出す＆効果発動（ハッコウシティで回収したエネを直後の手貼り・エレキストリーマーで活用）
-      await runAiStadium(sid);
-      if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
           } else {
-            // その他のどうぐ：バトル場優先、埋まっていればエネが多いベンチへ
             const actFree = freeSlots.find((x) => x.isAct);
             if (actFree) {
               pickedTool = t;
@@ -4018,6 +4009,16 @@ const swMode = getAttackSwitchOpponentMode(atk);
         if (!usedThisLoop) break;
       }
 
+      // ★3.5 新グッズ（ポケパッド・ファイトゴング・つりざおMAX）＆スタジアム
+      if (typeof runAiExtraGoods === "function") {
+        await runAiExtraGoods(sid);
+        if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
+      }
+      if (typeof runAiStadium === "function") {
+        await runAiStadium(sid);
+        if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
+      }
+
       // 4. 通常進化
       const allSlots = [{ sl: ai.active, sel: "#btlAiActive .btl-pkm-card" }, ...ai.bench.map((b, i) => ({ sl: b, sel: `[data-ai-bench="${i}"] .btl-pkm-card` }))].filter((x) => x.sl);
       for (const item of allSlots) {
@@ -4059,8 +4060,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
             const bIdx = ai.bench.findIndex((b) => getEffectiveEnergyCount(b) < Math.max(1, ...(b.card.attacks || []).map((a) => a.cost)));
             if (bIdx >= 0) { target = ai.bench[bIdx]; targetSel = `[data-ai-bench="${bIdx}"] .btl-pkm-card`; }
           }
-        }
-         else if (ai.bench.length > 0) {
+        } else if (ai.bench.length > 0) {
           target = ai.bench[0];
           targetSel = `[data-ai-bench="0"] .btl-pkm-card`;
         }
@@ -4083,12 +4083,17 @@ const swMode = getAttackSwitchOpponentMode(atk);
       }
 
       // ★5.5 にげる判断（ふうせん・スタジアム込みで交代を検討）
-     await tryAiRetreat(sid);
-      if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
+      if (typeof tryAiRetreat === "function") {
+        await tryAiRetreat(sid);
+        if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
+      }
 
       // 闘ポケモンが攻撃する直前にパワープロテインを使用
-      await runAiPowerProtein(sid);
-      if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
+      if (typeof runAiPowerProtein === "function") {
+        await runAiPowerProtein(sid);
+        if (!isSessionAlive(sid) || !G || G.phase !== "play") return;
+      }
+
       // 6. ワザ実行（ねむり・マヒ時はスキップ）
       const aiCanAttackState = !(ai.active && ai.active.status && (ai.active.status.special === "asleep" || ai.active.status.special === "paralyzed"));
       if (isSessionAlive(sid) && G.phase === "play" && ai.active && ai.active.cantAttackTurn !== G.turn && aiCanAttackState && !(G.turn === 1 && G.firstSide === "ai")) {
@@ -4115,7 +4120,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
         await endTurn();
       }
     } finally {
-      if (isSessionAlive(sid) && G && (G.activeSide === "player" || G.phase !== "play")) aiBusy = false;
+      aiBusy = false;
     }
   }
 
