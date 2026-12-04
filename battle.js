@@ -6361,9 +6361,9 @@ if (eff === "iono_attach_hand_lightning") {
     renderCardZoom();
     document.getElementById("btlHandZoomOverlay").classList.add("is-open");
   };
-  window.openStadiumZoom = openStadiumZoom;
+ window.openStadiumZoom = openStadiumZoom;
 
-  function onPlayerSlotTap(
+  function onPlayerSlotTap(isActive, benchIdx) {
     if (!G) return;
     const slot = isActive ? G.player.active : G.player.bench[benchIdx];
     if (!slot) return;
