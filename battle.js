@@ -1297,7 +1297,7 @@ function closeTrashModal() {
 
     if (sideKey === "ai") {
       aiBusy = false;
-      runAiTurn(sid);
+      window.runAiTurn(sid);
     } else {
       aiBusy = false;
       renderBattleArena();
@@ -3838,7 +3838,9 @@ const swMode = getAttackSwitchOpponentMode(atk);
     return { ok: true, summary: card.effectText || "カードを使用" };
   }
 
-/* ================= オフラインAI思考ルーチン ================= */
+window.runAiTurn = runAiTurn;
+
+  /* ================= オフラインAI思考ルーチン ================= */
   async function runAiTurn(sid) {
     if (!isSessionAlive(sid) || G.phase !== "play" || G.activeSide !== "ai" || aiBusy) return;
     aiBusy = true;
