@@ -5376,7 +5376,7 @@ if (eff === "iono_attach_hand_lightning") {
           slot.abilityUsedKey = usedKey;
           addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${target.card.name}に${ene.name}をつけた！`, "trainer");
           const tIdx = side.bench.indexOf(target);
-          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? `[data-ai-bench="${tIdx}"] .btl-pkm-card` : baseSel`);
+          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? '[data-ai-bench="' + tIdx + '"] .btl-pkm-card' : baseSel);
           cutin = {
             badge: "✨ AI：特性発動",
             title: `${card.name}「${abName}」`,
@@ -5395,7 +5395,7 @@ if (eff === "iono_attach_hand_lightning") {
           slot.abilityUsedKey = usedKey;
           addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${target.card.name}のHPを30回復！`, "trainer");
           const tIdx = side.bench.indexOf(target);
-          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? `[data-ai-bench="${tIdx}"] .btl-pkm-card` : baseSel`);
+          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? '[data-ai-bench="' + tIdx + '"] .btl-pkm-card' : baseSel);
           cutin = {
             badge: "✨ AI：特性発動",
             title: `${card.name}「${abName}」`,
