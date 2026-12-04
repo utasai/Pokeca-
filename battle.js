@@ -1067,9 +1067,9 @@ function hasRockFightingProtection(slot) {
     for (let i = 0; i < pPrizeCnt && G.player.deck.length > 0; i++) G.player.prizes.push(G.player.deck.shift());
     for (let i = 0; i < aPrizeCnt && G.ai.deck.length > 0; i++) G.ai.prizes.push(G.ai.deck.shift());
 
-    G.phase = "play";
+G.phase = "play";
     addLog(`サイドセット完了（あなた${G.player.prizes.length}枚 / AI${G.ai.prizes.length}枚）。バトル開始！`, "important");
-    await (G.activeSide, null, sid);
+    await beginTurn(G.activeSide, null, sid);
   }
 
   async function runPokemonCheckup(endingSideKey, sid) {
