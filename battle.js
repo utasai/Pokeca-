@@ -959,14 +959,14 @@ function hasRockFightingProtection(slot) {
     return drawn;
   }
 
-  function dealOpeningHandWithMulligan(side) {
+ function dealOpeningHandWithMulligan(side) {
     let mulligans = 0;
     while (mulligans < 20) {
       side.deck.push(...side.hand);
       side.hand = [];
       shuffle(side.deck);
       drawCards(side, 7);
-      const hasBasic = side.hand.some((c) => c.category === "pokemon" && (c.stage || "たね") === "たね");
+      const hasBasic = side.hand.some((c) => c.category === "pokemon" && getNormalizedStage(c) === "たね");
       if (hasBasic) break;
       mulligans++;
     }
@@ -985,8 +985,8 @@ function hasRockFightingProtection(slot) {
     if (!pBuilt || pBuilt.cards.length < 7) return toast("自分のデッキにカードが足りません（最低7枚以上）");
     if (!aBuilt || aBuilt.cards.length < 7) return toast("AIデッキの読み込みに失敗しました");
 
-    const pHasBasic = pBuilt.cards.some((c) => c.category === "pokemon" && (c.stage || "たね") === "たね");
-    const aHasBasic = aBuilt.cards.some((c) => c.category === "pokemon" && (c.stage || "たね") === "たね");
+    const pHasBasic = pBuilt.cards.some((c) => c.category === "pokemon" && getNormalizedStage(c) === "たね");
+    const aHasBasic = aBuilt.cards.some((c) => c.category === "pokemon" && getNormalizedStage(c) === "たね");
     if (!pHasBasic) return toast("自分のデッキに「たねポケモン」が1枚もありません。ワザ・HP編集で確認してください。");
     if (!aHasBasic) return toast("AIデッキに「たねポケモン」が1枚もありません。");
 
@@ -1017,7 +1017,7 @@ function hasRockFightingProtection(slot) {
     const pMul = dealOpeningHandWithMulligan(G.player);
     const aMul = dealOpeningHandWithMulligan(G.ai);
 
-    const aiBasics = G.ai.hand.filter((c) => c.category === "pokemon" && (c.stage || "たね") === "たね")
+    const aiBasics = G.ai.hand.filter((c) => c.category === "pokemon" && getNormalizedStage(c) === "たね")
       .sort((a, b) => (Number(b.hp) || 0) - (Number(a.hp) || 0));
     const aiFirst = aiBasics[0];
     G.ai.hand = G.ai.hand.filter((c) => c.uid !== aiFirst.uid);
@@ -1353,20 +1353,19 @@ function closeTrashModal() {
         label: `${sl.card.name}（HP ${getMaxHp(sl) - sl.damage}/${getMaxHp(sl)}・エネ${sl.energies.length}）`,
         photoUrl: sl.card.photoUrl,
         onPick: () => {
-          G.player.active = G.player.bench.splice(i, 1)[0];
+         G.player.active = G.player.bench.splice(i, 1)[0];
           G.phase = "play";
           addLog(`あなたは${G.player.active.card.name}をバトル場に出した。`, "info");
           G.turn += 1;
-          (nextSide, prevSide, sid);
+          beginTurn(nextSide, prevSide, sid);
         }
       })), false);
       return;
     }
 
     G.turn += 1;
-    await (nextSide, prevSide, sid);
+    await beginTurn(nextSide, prevSide, sid);
   }
-
   function endMatch(winnerSide, reason) {
     if (!G) return;
     G.phase = "over";
@@ -1779,7 +1778,7 @@ function closeTrashModal() {
 
     const atk = (atkSide.active.card.attacks || [])[attackIdx];
     if (!atk) return;
-    if (atkSide.active.energies.length < atk.cost) {
+    if (getEffectiveEnergyCount(atkSide.active) < atk.cost) {
       if (attackerKey === "player") toast(`エネルギーが足りません（必要 ${atk.cost}個）`);
       return;
     }
@@ -1957,71 +1956,7 @@ if (dmg > 0 && defSide.active && defSide.active.card) {
         dmg += G.kieranDmgBonusThisTurn;
       }
     }
-let weakText = "";
-    if (dmg > 0 && defSide.active.card.weakness && atkSide.active.card.type === defSide.active.card.weakness) {
-
-    // はどうづき：トラッシュの基本闘エネルギーを3枚までベンチポケモンにつける
-    if (String(atk.name || "").includes("はどうづき")) {
-      const isBasicFight = (c) =>
-        c && c.category === "energy" &&
-        (c.type === "闘" || String(c.name || "").includes("闘")) &&
-        !/(ロック|特殊|ジェット|ルミナス|ネオアッパー|レガシー|ミスト|ダブルターボ)/.test(String(c.name || ""));
-      if (atkSide.bench.length > 0 && atkSide.discard.some(isBasicFight)) {
-        if (attackerKey === "ai") {
-          let attached = 0;
-          for (let i = 0; i < 3; i++) {
-            const ene = atkSide.discard.find(isBasicFight);
-            if (!ene) break;
-            const target = [...atkSide.bench].sort((a, b) => (getMaxHp(b) - b.damage) - (getMaxHp(a) - a.damage))[0];
-            if (!target) break;
-            atkSide.discard = atkSide.discard.filter((x) => x.uid !== ene.uid);
-            target.energies.push(ene);
-            attached++;
-          }
-          if (attached > 0) {
-            addLog(`✊ AIは「はどうづき」の効果でトラッシュの基本闘エネ${attached}枚をベンチにつけた！`, "trainer");
-            renderBattleArena();
-            await wait(pace(450));
-          }
-        } else {
-          await new Promise((resolve) => {
-            const attachNext = (count) => {
-              const remain = atkSide.discard.filter(isBasicFight);
-              if (count >= 3 || remain.length === 0) {
-                resolve();
-                return;
-              }
-              const opts = [
-                {
-                  label: count === 0 ? "⏭️ つけずに進む" : `✅ ${count}枚つけて完了`,
-                  onPick: () => resolve()
-                },
-                ...atkSide.bench.map((b) => ({
-                  label: `✊ ${b.card.name}につける（現在エネ${b.energies.length}）`,
-                  photoUrl: b.card.photoUrl,
-                  card: b.card,
-                  onPick: () => {
-                    const ene = atkSide.discard.find(isBasicFight);
-                    if (ene) {
-                      atkSide.discard = atkSide.discard.filter((x) => x.uid !== ene.uid);
-                      b.energies.push(ene);
-                      addLog(`✊ 「はどうづき」で${b.card.name}に${ene.name}をつけた（${count + 1}/3）！`, "trainer");
-                      renderBattleArena();
-                    }
-                    attachNext(count + 1);
-                  }
-                }))
-              ];
-              openSelectModal(`✊ はどうづき（${count}/3枚・残り基本闘エネ${remain.length}枚）`, "基本闘エネルギーをつけるベンチポケモンを選択", opts, false);
-            };
-            attachNext(0);
-          });
-        }
-        if (!isSessionAlive(sid)) return;
-      }
-    }
-    
-    // イイネイヌ：アドレナパワー（悪エネありでダメージ+100）
+// イイネイヌ：アドレナパワー（悪エネありでダメージ+100）
     if (dmg > 0 && (atkSide.active.card.abilityType === "adrena_power" || String(atkSide.active.card.abilityName || "").includes("アドレナパワー"))) {
       const hasDark = (atkSide.active.energies || []).some((e) => e.type === "悪" || String(e.name || "").includes("悪") || String(e.name || "").includes("プリズム") || String(e.name || "").includes("レガシー"));
       if (hasDark) dmg += 100;
@@ -3852,7 +3787,7 @@ window.runAiTurn = runAiTurn;
       // 1. たねポケモン展開
       for (let guard = 0; guard < 5; guard++) {
         if (!isSessionAlive(sid) || ai.bench.length >= 5) break;
-        const basic = ai.hand.find((c) => c.category === "pokemon" && (c.stage || "たね") === "たね");
+        const basic = ai.hand.find((c) => c.category === "pokemon" && getNormalizedStage(c) === "たね");
         if (!basic) break;
         ai.hand = ai.hand.filter((c) => c.uid !== basic.uid);
         ai.bench.push(createPokemonSlot(basic, G.turn));
@@ -4317,18 +4252,18 @@ window.runAiTurn = runAiTurn;
     document.getElementById("btlHandZoomOverlay").classList.add("is-open");
   };
 
-  window.getHandActionMeta = function getHandActionMeta(card) {
+ window.getHandActionMeta = function getHandActionMeta(card) {
     if (!G || !card) return { disabled: true, label: "使用不可" };
 
     const boardSlots = [G.player.active, ...G.player.bench].filter(Boolean);
 
     if (G.phase === "setup") {
-      if (card.category === "pokemon" && (card.stage || "たね") === "たね") {
+      if (card.category === "pokemon" && getNormalizedStage(card) === "たね") {
         if (!G.player.active) return { disabled: false, label: "⚔️ バトル場に出す" };
         if (G.player.bench.length < 5) return { disabled: false, label: "🪑 ベンチに出す" };
         return { disabled: true, label: "ベンチがいっぱいです" };
       }
-      return { disabled: true, label: "対戦準備中は出せません" };
+      return { disabled: true, label: "初期配置はたねポケモンのみ" };
     }
 
     if (G.phase !== "play" || G.activeSide !== "player" || aiBusy) {
@@ -4336,14 +4271,14 @@ window.runAiTurn = runAiTurn;
     }
 
     if (card.category === "pokemon") {
-      const stg = card.stage || "たね";
+      const stg = getNormalizedStage(card);
       if (stg === "たね") {
         if (!G.player.active) return { disabled: false, label: "⚔️ バトル場に出す" };
         if (G.player.bench.length < 5) return { disabled: false, label: "🪑 ベンチに出す" };
         return { disabled: true, label: "ベンチがいっぱいです" };
       }
-      if (G.turn === 1) return { disabled: true, label: "1ターン目は進化できません" };
-      if (!boardSlots.some((sl) => sl.playedTurn < G.turn)) {
+      if (G.turn <= 2) return { disabled: true, label: "最初のターンは進化できません" };
+      if (!boardSlots.some((sl) => canEvolveOnto(card, sl, G.turn))) {
         return { disabled: true, label: "進化できるポケモンがいません" };
       }
       return { disabled: false, label: `✨ ${stg}に進化させる` };
@@ -5103,8 +5038,13 @@ if (eff === "stadium_prism_tower") {
       const usedKey = `${G.turn}:${card.uid}`;
       if (eff !== "iono_attach_hand_lightning" && slot.abilityUsedKey === usedKey) continue;
 
+      const slotBenchIdx = side.bench.indexOf(slot);
+      const baseSel = slot === side.active
+        ? "#btlAiActive .btl-pkm-card"
+        : (slotBenchIdx >= 0 ? `[data-ai-bench="${slotBenchIdx}"] .btl-pkm-card` : "#btlAiActive .btl-pkm-card");
       let cutin = null;
-      let flashSel = entry.sel;
+      let flashSel = baseSel;
+      let acted = false;
 
 if (eff === "iono_attach_hand_lightning") {
         const isBasicLight = (c) =>
@@ -5436,7 +5376,7 @@ if (eff === "iono_attach_hand_lightning") {
           slot.abilityUsedKey = usedKey;
           addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${target.card.name}に${ene.name}をつけた！`, "trainer");
           const tIdx = side.bench.indexOf(target);
-          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? `[data-ai-bench="${tIdx}"] .btl-pkm-card` : entry.sel);
+          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? `[data-ai-bench="${tIdx}"] .btl-pkm-card` : baseSel`);
           cutin = {
             badge: "✨ AI：特性発動",
             title: `${card.name}「${abName}」`,
@@ -5455,7 +5395,7 @@ if (eff === "iono_attach_hand_lightning") {
           slot.abilityUsedKey = usedKey;
           addLog(`🤖✨ 相手の${card.name}が特性「${abName}」で${target.card.name}のHPを30回復！`, "trainer");
           const tIdx = side.bench.indexOf(target);
-          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? `[data-ai-bench="${tIdx}"] .btl-pkm-card` : entry.sel);
+          flashSel = target === side.active ? "#btlAiActive .btl-pkm-card" : (tIdx >= 0 ? `[data-ai-bench="${tIdx}"] .btl-pkm-card` : baseSel`);
           cutin = {
             badge: "✨ AI：特性発動",
             title: `${card.name}「${abName}」`,
@@ -5477,7 +5417,7 @@ if (eff === "iono_attach_hand_lightning") {
           slot.abilityUsedKey = usedKey;
           addLog(`🤖✨ 相手の${card.name}が特性「${abName}」であなたの${target.card.name}に20ダメージ！`, "attack");
           renderBattleArena();
-          flashBoardTarget(entry.sel);
+          flashBoardTarget(baseSel);
           await showActionCutin({
             badge: "✨ AI：特性発動",
             title: `${card.name}「${abName}」`,
@@ -5857,8 +5797,7 @@ if (eff === "iono_attach_hand_lightning") {
           addLog(`🤖🏟️ 相手がスタジアム「${st.name}」の効果で${chosen.name}をベンチに出した！`, "trainer");
         }
       }
-    } else if (eff === "stadium_energy_hand") {
-      } else if (eff === "stadium_prism_tower" || String(st.name || "").includes("プリズムタワー")) {
+    } else if (eff === "stadium_prism_tower" || String(st.name || "").includes("プリズムタワー")) {
       const rocketPokes = ai.hand.filter((c) => c.category === "pokemon" && String(c.name || "").includes("ロケット団"));
       if (rocketPokes.length > 0 && ai.deck.length > 0) {
         const trashOne = rocketPokes[0];
@@ -5876,7 +5815,7 @@ if (eff === "iono_attach_hand_lightning") {
         usedDetail = `山札から${drawn.length}枚ドロー`;
         addLog(`🤖🏭 相手がスタジアム「${st.name}」の効果で${drawn.length}枚ドロー！`, "trainer");
       }
-    }
+    } else if (eff === "stadium_energy_hand") {
       const ene = ai.deck.find((c) => c.category === "energy");
       if (ene) {
         ai.deck = ai.deck.filter((x) => x.uid !== ene.uid);
@@ -6054,12 +5993,12 @@ if (eff === "iono_attach_hand_lightning") {
         const boardSlots = [G.player.active, ...G.player.bench].filter(Boolean);
 
         if (G.phase === "setup") {
-          if (c.category === "pokemon" && (c.stage || "たね") === "たね") {
+          if (c.category === "pokemon" && getNormalizedStage(c) === "たね") {
             if (!G.player.active) return { disabled: false, label: "⚔️ バトル場に出す" };
             if (G.player.bench.length < 5) return { disabled: false, label: "🪑 ベンチに出す" };
             return { disabled: true, label: "ベンチがいっぱいです" };
           }
-          return { disabled: true, label: "対戦準備中は出せません" };
+          return { disabled: true, label: "初期配置はたねポケモンのみ" };
         }
 
         if (G.phase !== "play" || G.activeSide !== "player" || aiBusy) {
