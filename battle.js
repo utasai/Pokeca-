@@ -6175,6 +6175,17 @@ if (eff === "iono_attach_hand_lightning") {
       toolBox.className = "btl-hz-tool-box";
       actionsEl.parentNode.insertBefore(toolBox, actionsEl);
     }
+   const findBoardSlotByCard = window.findBoardSlotByCard || function (targetCard) {
+      if (!G || !targetCard) return null;
+      const allSlots = [
+        G.player && G.player.active,
+        ...(G.player && G.player.bench ? G.player.bench : []),
+        G.ai && G.ai.active,
+        ...(G.ai && G.ai.bench ? G.ai.bench : [])
+      ].filter(Boolean);
+      return allSlots.find((sl) => sl.card && (sl.card.uid === targetCard.uid || sl.card === targetCard)) || null;
+    };
+
     if (toolBox) {
       const boardSlot = (zoomState.mode !== "hand" && zoomState.mode !== "stadium" && zoomState.mode !== "select" && zoomState.mode !== "tool")
         ? findBoardSlotByCard(card)
