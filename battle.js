@@ -1259,6 +1259,12 @@ G.phase = "play";
     return needPlayerChoose ? "choosePlayerActive" : "continue";
   }
 
+function closeTrashModal() {
+    const m = document.getElementById("btlTrashModal");
+    if (m) m.classList.remove("is-open", "open", "show");
+  }
+  window.closeTrashModal = closeTrashModal;
+  
   async function beginTurn(sideKey, endingSideKey, sid) {
     if (!isSessionAlive(sid) || G.phase === "over") return;
     aiBusy = true;
@@ -6056,15 +6062,15 @@ if (eff === "iono_attach_hand_lightning") {
           return { disabled: true, label: "相手の番・処理中は使用不可" };
         }
 
-        if (c.category === "pokemon") {
-          const stg = c.stage || "たね";
+       if (c.category === "pokemon") {
+          const stg = getNormalizedStage(c);
           if (stg === "たね") {
             if (!G.player.active) return { disabled: false, label: "⚔️ バトル場に出す" };
             if (G.player.bench.length < 5) return { disabled: false, label: "🪑 ベンチに出す" };
             return { disabled: true, label: "ベンチがいっぱいです" };
           }
-          if (G.turn === 1) return { disabled: true, label: "1ターン目は進化できません" };
-          if (!boardSlots.some((sl) => sl.playedTurn < G.turn)) {
+          if (G.turn <= 2) return { disabled: true, label: "最初のターンは進化できません" };
+          if (!boardSlots.some((sl) => canEvolveOnto(c, sl, G.turn))) {
             return { disabled: true, label: "進化できるポケモンがいません" };
           }
           return { disabled: false, label: `✨ ${stg}に進化させる` };
@@ -6262,14 +6268,28 @@ if (eff === "iono_attach_hand_lightning") {
     }
   }
 
+ /* カードの進化段階を正規化（stage未入力でもevolvesFromがあれば進化扱い） */
+  function getNormalizedStage(card) {
+    if (!card || card.category !== "pokemon") return "";
+    const raw = String(card.stage || card.evoStage || "").trim();
+    if (/2進化|２進化/.test(raw)) return "2進化";
+    if (/1進化|１進化|VMAX|VSTAR|M進化|メガ進化|BREAK|復元/i.test(raw)) return "1進化";
+    if (raw === "たね" || raw === "たねポケモン") return "たね";
+    if (String(card.evolvesFrom || "").trim()) return "1進化";
+    if (/(VMAX|VSTAR)/i.test(String(card.name || ""))) return "1進化";
+    return raw || "たね";
+  }
+
   /* ================= プレイヤー操作ハンドラ ================= */
   function executePlayerHandCard(cardUid) {
     if (!G || aiBusy) return;
     const card = G.player.hand.find((c) => c.uid === cardUid);
     if (!card) return;
 
+    const stage = getNormalizedStage(card);
+
     if (G.phase === "setup") {
-      if (card.category !== "pokemon" || (card.stage || "たね") !== "たね") {
+      if (card.category !== "pokemon" || stage !== "たね") {
         return toast("初期配置では「たねポケモン」だけを出せます");
       }
       if (!G.player.active) {
@@ -6289,7 +6309,7 @@ if (eff === "iono_attach_hand_lightning") {
 
     if (G.phase !== "play" || G.activeSide !== "player") return toast("相手の番です");
 
-    if (card.category === "pokemon" && (card.stage || "たね") === "たね") {
+    if (card.category === "pokemon" && stage === "たね") {
       if (G.player.bench.length >= 5) return toast("ベンチがいっぱいです（最大5匹）");
       G.player.hand = G.player.hand.filter((c) => c.uid !== card.uid);
       G.player.bench.push(createPokemonSlot(card, G.turn));
@@ -6305,9 +6325,18 @@ if (eff === "iono_attach_hand_lightning") {
       return;
     }
 
-   if (card.category === "pokemon" && (card.stage || "たね") !== "たね" && G.turn <= 2) {
-      return toast("お互いの最初のターンは進化できません");
+    if (card.category === "pokemon" && stage !== "たね") {
+      if (G.turn <= 2) {
+        return toast("お互いの最初のターンは進化できません");
+      }
+      const boardSlots = [G.player.active, ...G.player.bench].filter(Boolean);
+      const canEvolveAny = boardSlots.some((sl) => canEvolveOnto(card, sl, G.turn));
+      if (!canEvolveAny) {
+        const fromText = card.evolvesFrom ? `（${card.evolvesFrom}）` : "";
+        return toast(`進化できるポケモン${fromText}が場にいません`);
+      }
     }
+
     if (card.category === "energy" && G.energyAttachedThisTurn) {
       return toast("エネルギーは1ターンに1枚までです");
     }
@@ -6319,6 +6348,24 @@ if (eff === "iono_attach_hand_lightning") {
         : `✨ 「${card.name}」に進化させる自分のポケモンをタップしてください`;
     toast(msg);
     renderBattleArena();
+  }
+
+  function canEvolveOnto(evoCard, targetSlot, currentTurn) {
+    if (!evoCard || evoCard.category !== "pokemon" || !targetSlot || !targetSlot.card) return false;
+    if (currentTurn <= 2) return false;
+    if (targetSlot.playedTurn >= currentTurn) return false;
+    const targetStage = getNormalizedStage(targetSlot.card);
+    const evoStage = getNormalizedStage(evoCard);
+    if (evoStage === "たね") return false;
+
+    const from = norm(evoCard.evolvesFrom || "");
+    const tName = norm(targetSlot.card.name || "");
+    if (from) {
+      return tName === from || tName.includes(from) || from.includes(tName);
+    }
+    if (evoStage === "1進化" && targetStage === "たね") return true;
+    if (evoStage === "2進化" && targetStage === "1進化") return true;
+    return false;
   }
 
   var openFieldZoom = typeof openFieldZoom === "function" ? openFieldZoom : function openFieldZoom(arg1, arg2, arg3) {
@@ -6751,7 +6798,7 @@ if (eff === "iono_attach_hand_lightning") {
       const ti = getCardTypeInfo(c);
       const isSel = G.selectedHandUid === c.uid;
       const isJustDrawn = justDrawnUids.has(c.uid);
-      const isSetupBasic = G.phase === "setup" && c.category === "pokemon" && (c.stage || "たね") === "たね";
+      const isSetupBasic = G.phase === "setup" && c.category === "pokemon" && getNormalizedStage(c) === "たね";
       return `
         <div class="btl-hand-card${isSel ? " is-selected" : ""}${isSetupBasic ? " is-setup-glow" : ""}${isJustDrawn ? " is-just-drawn" : ""}" data-hidx="${idx}" data-uid="${c.uid}" style="border-color:${ti.color};">
           ${c.photoUrl
