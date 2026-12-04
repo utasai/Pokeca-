@@ -2220,8 +2220,10 @@ const swMode = getAttackSwitchOpponentMode(atk);
       await applyAttackSwitchOpponent(attackerKey, defKey, atk, swMode, sid);
       if (!isSessionAlive(sid)) return;
     }
-    await endTurn();
+ await endTurn();
   }
+
+  window.playTrainerCard = playTrainerCard;
 
   /* ================= トレーナーズ実行処理 ================= */
   function playTrainerCard(sideKey, card, onDone) {
@@ -6319,8 +6321,8 @@ if (eff === "iono_attach_hand_lightning") {
       return;
     }
 
-    if (card.category === "goods" || card.category === "support" || card.category === "stadium") {
-      playTrainerCard("player", card, () => renderBattleArena());
+   if (card.category === "goods" || card.category === "support" || card.category === "stadium") {
+      window.playTrainerCard("player", card, () => renderBattleArena());
       renderBattleArena();
       return;
     }
