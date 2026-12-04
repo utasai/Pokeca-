@@ -6305,7 +6305,65 @@ if (eff === "iono_attach_hand_lightning") {
     renderBattleArena();
   }
 
-  function onPlayerSlotTap(isActive, benchIdx) {
+  var openFieldZoom = typeof openFieldZoom === "function" ? openFieldZoom : function openFieldZoom(arg1, arg2, arg3) {
+    if (!G) return;
+    let owner = "player";
+    let targetSlot = null;
+
+    if (arg1 === "player" || arg1 === "ai") {
+      owner = arg1;
+      const side = G[owner];
+      if (!side) return;
+      if (typeof arg2 === "boolean") {
+        targetSlot = arg2 ? side.active : side.bench[Number(arg3) || 0];
+      } else if (typeof arg2 === "number") {
+        const flat = [side.active, ...side.bench].filter(Boolean);
+        targetSlot = flat[arg2] || null;
+      } else if (arg2 && typeof arg2 === "object") {
+        targetSlot = arg2;
+      }
+    } else if (arg1 && typeof arg1 === "object") {
+      targetSlot = arg1;
+      owner = (G.ai && (G.ai.active === targetSlot || (G.ai.bench || []).includes(targetSlot))) ? "ai" : "player";
+    }
+
+    const side = G[owner];
+    if (!side) return;
+    const list = [];
+    if (side.active) list.push({ isActive: true, benchIdx: -1, slot: side.active });
+    (side.bench || []).forEach((sl, bi) => {
+      if (sl) list.push({ isActive: false, benchIdx: bi, slot: sl });
+    });
+    if (list.length === 0) return;
+
+    let idx = targetSlot ? list.findIndex((e) => e.slot === targetSlot) : 0;
+    if (idx < 0) idx = 0;
+
+    zoomState = {
+      mode: "field",
+      idx,
+      owner,
+      list
+    };
+    renderCardZoom();
+    document.getElementById("btlHandZoomOverlay").classList.add("is-open");
+  };
+  window.openFieldZoom = openFieldZoom;
+
+  var openStadiumZoom = typeof openStadiumZoom === "function" ? openStadiumZoom : function openStadiumZoom() {
+    if (!G || !G.stadium) return;
+    zoomState = {
+      mode: "stadium",
+      idx: 0,
+      owner: "stadium",
+      list: [G.stadium]
+    };
+    renderCardZoom();
+    document.getElementById("btlHandZoomOverlay").classList.add("is-open");
+  };
+  window.openStadiumZoom = openStadiumZoom;
+
+  function onPlayerSlotTap(
     if (!G) return;
     const slot = isActive ? G.player.active : G.player.bench[benchIdx];
     if (!slot) return;
