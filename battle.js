@@ -724,10 +724,11 @@ let drawSkipResolver = null;
     };
   }
 
-  function clearSlotStatus(slot) {
+ function clearSlotStatus(slot) {
     if (!slot) return;
     slot.status = { poison: false, burn: false, special: null };
     slot.cantAttackTurn = 0;
+    slot.cantAttackName = "";
   }
   function getActiveStatusKeys(slot) {
     if (!slot || !slot.status) return [];
@@ -774,13 +775,16 @@ function hasRockFightingProtection(slot) {
     });
   }
 
-// ロケット団エネルギー2個分を含めた実質エネルギー個数（ロケット団ポケモン用）
+// 特殊エネルギー2個分を含めた実質エネルギー個数
   function getEffectiveEnergyCount(slot) {
     if (!slot || !slot.card) return 0;
     const isRocket = String(slot.card.name || "").includes("ロケット団");
+    const isStage2Ex = getNormalizedStage(slot.card) === "2進化" && /(ex|EX)/.test(String(slot.card.name || ""));
     return (slot.energies || []).reduce((sum, e) => {
       const n = String(e.name || "");
       if (isRocket && n.includes("ロケット団エネルギー")) return sum + 2;
+      if (n.includes("ダブルターボ")) return sum + 2;
+      if (isStage2Ex && n.includes("ネオアッパー")) return sum + 2;
       return sum + 1;
     }, 0);
   }
@@ -1463,11 +1467,255 @@ function closeTrashModal() {
       })), false);
     });
   }
+  /* ワザのベンチ狙撃仕様を解析（効果テキスト＋ワザ名両対応） */
+  function getBenchSnipeSpec(atk) {
+    if (!atk) return null;
+    const name = String(atk.name || "");
+    const txt = String(atk.effect || "");
+    const nTxt = norm(txt);
+
+    // 効果テキストに「相手」「ベンチ」「ダメージ／ダメカン」が含まれる場合は自動解析
+    if (nTxt.includes("相手") && nTxt.includes("ベンチ") && (nTxt.includes("ダメージ") || nTxt.includes("ダメカン"))) {
+      const isAll = nTxt.includes("全員") || nTxt.includes("すべて");
+      const isCounters = nTxt.includes("ダメカン");
+      let amount = 0;
+      if (isCounters) {
+        const m = nTxt.match(/ダメカン.*?(\d+)個/);
+        amount = m ? Number(m[1]) * 10 : 20;
+      } else {
+        const m = nTxt.match(/ベンチ.*?(\d+)ダメージ/) || nTxt.match(/(\d+)ダメージ/);
+        amount = m ? Number(m[1]) : 10;
+      }
+      if (amount > 0) {
+        return { target: isAll ? "all" : "one", kind: isCounters ? "counters" : "damage", amount };
+      }
+    }
+
+    // 効果テキスト未入力時のワザ名フォールバック
+    if (name.includes("こおりのつぶて")) {
+      return { target: "one", kind: "damage", amount: 10 };
+    }
+    if (name.includes("ダークフロスト") && nTxt.includes("ベンチ")) {
+      return { target: "one", kind: "counters", amount: 30 };
+    }
+    return null;
+  }
+
+  /* ベンチ狙撃ダメージ・ダメカンの適用（防御特性・スタジアム・きぜつサイド処理込み） */
+  async function applyBenchSnipeEffect(attackerKey, defKey, atk, spec, sid) {
+    const atkSide = G[attackerKey];
+    const defSide = G[defKey];
+    if (!spec || !defSide || defSide.bench.length === 0) return;
+
+    const getBlockReason = (sl) => {
+      if (!sl || !sl.card) return "対象なし";
+      const isRocketSl = String(sl.card.name || "").includes("ロケット団");
+      const isRuleBoxSl = (Number(sl.card.prizeCount) || 1) >= 2 || /(ex|EX|V|VMAX|VSTAR|GX|かがやく)/.test(String(sl.card.name || ""));
+      if (isRocketSl && typeof hasActiveFieldAbility === "function" && hasActiveFieldAbility(defSide, "resist_veil", "レジストヴェール")) {
+        return "レジストヴェールで効果無効";
+      }
+      if (spec.kind === "damage" && !isRuleBoxSl && typeof hasActiveFieldAbility === "function" && hasActiveFieldAbility(defSide, "flower_curtain", "はなのカーテン")) {
+        return "はなのカーテンでダメージ無効";
+      }
+      if (spec.kind === "counters" && typeof isBattleColosseumActive === "function" && isBattleColosseumActive()) {
+        return "バトルコロシアムでダメカン無効";
+      }
+      return null;
+    };
+
+    const validIndices = [];
+    defSide.bench.forEach((sl, i) => {
+      if (!getBlockReason(sl)) validIndices.push(i);
+    });
+
+    if (validIndices.length === 0) {
+      addLog(`🛡️ ${defSide.name}のベンチポケモンは特性・スタジアムの効果で「${atk.name}」のベンチ効果を受けなかった！`, "info");
+      if (attackerKey === "player") toast("相手のベンチポケモンは特性・スタジアムで効果を受けません");
+      return;
+    }
+
+    const hitBenchSlots = async (targetSlots) => {
+      const koList = [];
+      for (const sl of targetSlots) {
+        const bIdx = defSide.bench.indexOf(sl);
+        if (bIdx < 0) continue;
+        sl.damage += spec.amount;
+        addLog(
+          spec.kind === "counters"
+            ? `🔮 「${atk.name}」の効果で${defSide.name}のベンチの${sl.card.name}にダメカン${spec.amount / 10}個（${spec.amount}ダメージ）をのせた！`
+            : `🎯 「${atk.name}」の効果で${defSide.name}のベンチの${sl.card.name}に${spec.amount}ダメージ！`,
+          "attack"
+        );
+        renderBattleArena();
+        flashBoardTarget((defKey === "ai" ? '[data-ai-bench="' : '[data-pl-bench="') + bIdx + '"] .btl-pkm-card');
+        if (sl.damage >= getMaxHp(sl)) koList.push(sl);
+      }
+
+      if (targetSlots.length > 0) {
+        await wait(pace(550));
+        if (!isSessionAlive(sid)) return;
+      }
+
+      for (const koSlot of koList) {
+        const curIdx = defSide.bench.indexOf(koSlot);
+        if (curIdx < 0) continue;
+        let prizeTake = Number(koSlot.card.prizeCount) || 1;
+        const hasLegacy = (koSlot.energies || []).some((e) => String(e.name || "").includes("レガシー"));
+        const legacyFlag = defKey === "player" ? "playerLegacyUsed" : "aiLegacyUsed";
+        if (hasLegacy && !G[legacyFlag]) {
+          prizeTake = Math.max(0, prizeTake - 1);
+          G[legacyFlag] = true;
+          addLog(`🌈 レガシーエネルギーの効果で、相手がとるサイドが1枚少なくなった！`, "important");
+        }
+
+        defSide.bench.splice(curIdx, 1);
+        defSide.discard.push(...koSlot.stack, ...koSlot.energies);
+        if (koSlot.tool) defSide.discard.push(koSlot.tool);
+
+        const taken = [];
+        for (let i = 0; i < prizeTake && atkSide.prizes.length > 0; i++) {
+          const pr = atkSide.prizes.shift();
+          atkSide.hand.push(pr);
+          if (atkSide === G.player) pendingHandUids.add(pr.uid);
+          taken.push(pr);
+        }
+        addLog(`💀 ${defSide.name}のベンチの${koSlot.card.name}がきぜつ！ ${atkSide.name}はサイドを${taken.length}枚取った！（残り${atkSide.prizes.length}枚）`, "ko");
+        renderBattleArena();
+
+        if (atkSide === G.player && taken.length > 0) {
+          await playPlayerHandShowcaseNow(taken, `🎁 サイド獲得！（${taken.length}枚）`);
+          if (!isSessionAlive(sid)) return;
+        }
+        if (atkSide.prizes.length === 0) {
+          endMatch(attackerKey, `${atkSide.name}がサイドをすべて取り切った！`);
+          return;
+        }
+      }
+    };
+
+    if (spec.target === "all") {
+      const targets = validIndices.map((i) => defSide.bench[i]).filter(Boolean);
+      await hitBenchSlots(targets);
+      return;
+    }
+
+    if (attackerKey === "ai") {
+      let bestIdx = validIndices[0];
+      let bestScore = -9999;
+      validIndices.forEach((i) => {
+        const sl = defSide.bench[i];
+        const rem = getMaxHp(sl) - sl.damage;
+        const prize = Number(sl.card.prizeCount) || 1;
+        const canKo = rem <= spec.amount ? 1000 : 0;
+        const score = canKo + prize * 150 - rem;
+        if (score > bestScore) { bestScore = score; bestIdx = i; }
+      });
+      const targetSlot = defSide.bench[bestIdx];
+      if (targetSlot) {
+        await showActionCutin({
+          badge: "🎯 AI：ベンチ狙撃",
+          title: `${targetSlot.card.name} に ${spec.amount}ダメージ`,
+          detail: `ワザ「${atk.name}」の効果でベンチを狙撃！`,
+          card: targetSlot.card,
+          accent: "attack",
+          duration: 1200
+        }, sid);
+        if (!isSessionAlive(sid)) return;
+        await hitBenchSlots([targetSlot]);
+      }
+      return;
+    }
+
+    await new Promise((resolve) => {
+      const unitLabel = spec.kind === "counters" ? `ダメカン${spec.amount / 10}個（${spec.amount}ダメージ）` : `${spec.amount}ダメージ`;
+      openSelectModal(
+        `🎯 ${atk.name}：ベンチ対象を選択`,
+        `${unitLabel}を与える相手のベンチポケモンを1匹選んでください`,
+        defSide.bench.map((sl, i) => {
+          const blockReason = getBlockReason(sl);
+          return {
+            label: blockReason
+              ? `🚫 ${sl.card.name}（${blockReason}）`
+              : `${sl.card.name}（HP ${getMaxHp(sl) - sl.damage}/${getMaxHp(sl)}・エネ${sl.energies.length}）`,
+            photoUrl: sl.card.photoUrl,
+            card: sl.card,
+            disabled: Boolean(blockReason),
+            onPick: async () => {
+              await hitBenchSlots([sl]);
+              resolve();
+            }
+          };
+        }),
+        false
+      );
+    });
+  }
+
+ /* ワザ効果欄のコイントス仕様を解析 */
+  function getCoinAttackSpec(atk) {
+    if (!atk || !atk.effect) return null;
+    const nTxt = norm(atk.effect);
+    if (!nTxt.includes("コイン")) return null;
+
+    // パターン1：コインをN回投げ、オモテの数×Mダメージ
+    const mMulti = nTxt.match(/コインを(\d+)回投げ.*?オモテの数[×x*](\d+)ダメージ/);
+    if (mMulti) {
+      return { mode: "multi_mult", count: Math.max(1, Number(mMulti[1])), perHeads: Number(mMulti[2]) };
+    }
+
+    // パターン2：ウラが出るまでコインを投げ、オモテの数×Mダメージ
+    const mUntil = nTxt.match(/ウラが出るまでコインを投げ.*?オモテの数[×x*](\d+)ダメージ/);
+    if (mUntil) {
+      return { mode: "until_tails", perHeads: Number(mUntil[1]) };
+    }
+
+    // パターン3：コインを1回投げオモテなら、+Mダメージ追加
+    const mAdd = nTxt.match(/コインを1回投げ.*?オモテなら.*?(\d+)ダメージ追加/);
+    if (mAdd) {
+      return { mode: "once_add", bonus: Number(mAdd[1]) };
+    }
+
+    // パターン4：コインを1回投げウラなら、このワザは失敗
+    if (/コインを1回投げ.*?ウラなら.*?(失敗|ダメージを与え)/.test(nTxt)) {
+      return { mode: "once_fail" };
+    }
+
+    // パターン5：コインを1回投げオモテなら（特殊状態などの条件用）
+    if (/コインを1回投げ.*?オモテなら/.test(nTxt)) {
+      return { mode: "once_cond" };
+    }
+
+    return null;
+  }
+
+  /* ワザ効果欄の特殊状態付与を解析（「相手のバトルポケモンをどくにする」等） */
+  function getStatusAttackSpec(atk) {
+    if (!atk || !atk.effect) return null;
+    const nTxt = norm(atk.effect);
+    if (!nTxt.includes("相手")) return null;
+
+    const statuses = [];
+    if (nTxt.includes("どくに")) statuses.push("poison");
+    if (nTxt.includes("やけどに")) statuses.push("burn");
+    if (nTxt.includes("ねむりに")) statuses.push("asleep");
+    if (nTxt.includes("マヒに")) statuses.push("paralyzed");
+    if (nTxt.includes("こんらんに")) statuses.push("confused");
+
+    if (statuses.length === 0) return null;
+    return {
+      statuses,
+      needHeads: nTxt.includes("オモテなら")
+    };
+  }
+
   /* 自動処理済みのワザ効果かどうかを判定 */
   function isAutoHandledAttackEffect(atk) {
     if (!atk) return true;
     if (atk.name === "バーニングダーク") return true;
     if (typeof getAttackSwitchOpponentMode === "function" && getAttackSwitchOpponentMode(atk)) return true;
+    if (typeof getBenchSnipeSpec === "function" && getBenchSnipeSpec(atk)) return true;
+    if (typeof getCoinAttackSpec === "function" && getCoinAttackSpec(atk)) return true;
+    if (typeof getStatusAttackSpec === "function" && getStatusAttackSpec(atk)) return true;
     return false;
   }
 
@@ -1787,13 +2035,47 @@ function closeTrashModal() {
     closeCardZoom();
     renderBattleArena();
 
-// ブレイブキャリバー等の反動（「次の自分の番、ワザが使えない」）チェック
-    if (atkSide.active && atkSide.active.cantAttackTurn === G.turn) {
-      if (attackerKey === "player") toast(`🚫 ${atkSide.active.card.name}は前の番のワザの効果で、この番ワザを使えません`);
+// ブレイブキャリバー・メガブレイブ等の連続使用制限チェック
+    if (atkSide.active && atkSide.active.cantAttackTurn === G.turn && (!atkSide.active.cantAttackName || atkSide.active.cantAttackName === atk.name)) {
+      if (attackerKey === "player") toast(`🚫 ${atkSide.active.card.name}は前の番のワザの効果で、この番「${atk.name}」を使えません`);
       aiBusy = false;
       renderBattleArena();
       return;
     }
+
+    // ほうせきごっこ：相手の場のポケモンが持つワザを1つ選んでコピー実行
+    let copiedAtk = null;
+    if (String(atk.name || "").includes("ほうせきごっこ")) {
+      const oppSlots = [defSide.active, ...defSide.bench].filter(Boolean);
+      const copyList = [];
+      oppSlots.forEach((sl) => {
+        (sl.card.attacks || []).forEach((oa) => {
+          if (oa && oa.name && !String(oa.name).includes("ほうせきごっこ")) {
+            copyList.push({ pkmName: sl.card.name, atk: oa });
+          }
+        });
+      });
+      if (copyList.length === 0) {
+        if (attackerKey === "player") toast("相手の場にコピーできるワザがありません");
+        aiBusy = false;
+        renderBattleArena();
+        return;
+      }
+      if (attackerKey === "ai") {
+        copyList.sort((a, b) => (Number(b.atk.damage) || 0) - (Number(a.atk.damage) || 0));
+        copiedAtk = copyList[0].atk;
+        addLog(`💎 AIは「ほうせきごっこ」で相手の${copyList[0].pkmName}の「${copiedAtk.name}」を選んだ！`, "trainer");
+      } else {
+        copiedAtk = await new Promise((resolve) => {
+          openSelectModal("💎 ほうせきごっこ：ワザ選択", "相手のポケモンが持つワザを1つ選んで使います", copyList.map((it) => ({
+            label: `⚔️ ${it.pkmName} の「${it.atk.name}」（${it.atk.damage}ダメ）${it.atk.effect ? ` — ${it.atk.effect}` : ""}`,
+            onPick: () => resolve(it.atk)
+          })), false);
+        });
+        if (!isSessionAlive(sid)) return;
+      }
+    }
+    const activeAtk = copiedAtk || atk;
     
     if (atkSide.active.status && atkSide.active.status.special === "confused") {
       const ok = await playUtilityCoinFlip("こんらん判定");
@@ -1918,9 +2200,129 @@ function closeTrashModal() {
       dmg += oppCounters * 30;
     }
 
-    // 4. カミッチュ「ともだちのわ」（自分のベンチポケモンの数×20追加）
-    if (String(atk.name || "").includes("ともだちのわ")) {
+    const atkName = String(activeAtk.name || "");
+    const atkEffStr = String(activeAtk.effect || "");
+    const extractNum = (txt, fallback) => {
+      const m = String(txt || "").match(/(\d+)/);
+      return m ? Number(m[1]) : fallback;
+    };
+
+    if (copiedAtk) {
+      dmg = Number(copiedAtk.damage) || 0;
+    }
+
+   // 4. カミッチュ「ともだちのわ」（自分のベンチポケモンの数×20追加）
+    if (atkName.includes("ともだちのわ")) {
       dmg += atkSide.bench.length * 20;
+    }
+
+    // 効果欄のコイントスダメージ自動計算（「コインを2回投げ、オモテの数×30ダメージ」等）
+    let coinHeadsCount = 0;
+    let didFlipCoin = false;
+    const coinSpec = typeof getCoinAttackSpec === "function" ? getCoinAttackSpec(activeAtk) : null;
+    if (coinSpec) {
+      didFlipCoin = true;
+      if (coinSpec.mode === "multi_mult") {
+        for (let ci = 0; ci < coinSpec.count; ci++) {
+          const isH = await playUtilityCoinFlip(`${activeAtk.name}（${ci + 1}/${coinSpec.count}回目）`);
+          if (!isSessionAlive(sid)) return;
+          if (isH) coinHeadsCount++;
+        }
+        dmg = coinHeadsCount * coinSpec.perHeads;
+        addLog(`🪙 コイン結果：${coinSpec.count}回中オモテ${coinHeadsCount}回！（${dmg}ダメージ）`, "important");
+      } else if (coinSpec.mode === "until_tails") {
+        let guard = 0;
+        while (guard++ < 10) {
+          const isH = await playUtilityCoinFlip(`${activeAtk.name}（${coinHeadsCount + 1}回目）`);
+          if (!isSessionAlive(sid)) return;
+          if (!isH) break;
+          coinHeadsCount++;
+        }
+        dmg = coinHeadsCount * coinSpec.perHeads;
+        addLog(`🪙 コイン結果：オモテ${coinHeadsCount}回連続！（${dmg}ダメージ）`, "important");
+      } else if (coinSpec.mode === "once_add") {
+        const isH = await playUtilityCoinFlip(`${activeAtk.name} コイン判定`);
+        if (!isSessionAlive(sid)) return;
+        if (isH) {
+          coinHeadsCount = 1;
+          dmg += coinSpec.bonus;
+          addLog(`🪙 コイン表！+${coinSpec.bonus}ダメージ追加！`, "important");
+        } else {
+          addLog(`🪙 コイン裏！追加ダメージなし。`, "info");
+        }
+      } else if (coinSpec.mode === "once_fail") {
+        const isH = await playUtilityCoinFlip(`${activeAtk.name} コイン判定`);
+        if (!isSessionAlive(sid)) return;
+        if (isH) {
+          coinHeadsCount = 1;
+          addLog(`🪙 コイン表！ワザが成功！`, "info");
+        } else {
+          dmg = 0;
+          addLog(`🪙 コイン裏！ワザは失敗した…`, "info");
+        }
+      } else if (coinSpec.mode === "once_cond") {
+        const isH = await playUtilityCoinFlip(`${activeAtk.name} コイン判定`);
+        if (!isSessionAlive(sid)) return;
+        if (isH) {
+          coinHeadsCount = 1;
+          addLog(`🪙 コイン表！追加効果が発動！`, "important");
+        } else {
+          addLog(`🪙 コイン裏！追加効果は発動しなかった。`, "info");
+        }
+      }
+    }
+    // ロケットラッシュ（自分の場のロケット団の数×30ダメージ）
+    if (atkName.includes("ロケットラッシュ")) {
+      const rCnt = [atkSide.active, ...atkSide.bench].filter((sl) => sl && sl.card && String(sl.card.name || "").includes("ロケット団")).length;
+      dmg = rCnt * 30;
+    }
+
+    // コスモビーム（場にソルロックがいるなら成功・追加ダメージ、いなければ失敗）
+    if (atkName.includes("コスモビーム")) {
+      const hasSolrock = [atkSide.active, ...atkSide.bench].some((sl) => sl && sl.card && String(sl.card.name || "").includes("ソルロック"));
+      if (!hasSolrock) {
+        dmg = 0;
+        addLog(`🌙 場にソルロックがいないため「コスモビーム」は失敗した！`, "info");
+      } else if (atkEffStr.includes("追加")) {
+        dmg += extractNum(atkEffStr, 70);
+      }
+    }
+
+    // ダークフロスト（相手バトル場にダメカンがのっているならダメージ追加）
+    if (atkName.includes("ダークフロスト") && defSide.active && defSide.active.damage > 0) {
+      dmg += extractNum(atkEffStr, 60);
+    }
+
+    // ワイルドブレス（トラッシュに基本エネが3枚以上あるならダメージ追加）
+    if (atkName.includes("ワイルドブレス")) {
+      const basicEneCnt = atkSide.discard.filter((c) => c && c.category === "energy" && !/(特殊|ダブルターボ|ロケット団|ロック|レガシー|プリズム|ルミナス|グロウ|ネオアッパー)/.test(String(c.name || ""))).length;
+      if (basicEneCnt >= 3) {
+        dmg += extractNum(atkEffStr, 140);
+      }
+    }
+
+    // ねくびをかく（相手バトル場がねむり状態ならダメージ追加）
+    if (atkName.includes("ねくびをかく") && defSide.active && defSide.active.status && defSide.active.status.special === "asleep") {
+      dmg += extractNum(atkEffStr, 100);
+    }
+
+    // でんこうせっか（効果欄にコイン記載があればコイントスで追加ダメージ）
+    if (atkName.includes("でんこうせっか") && atkEffStr.includes("コイン")) {
+      const heads = await playUtilityCoinFlip("でんこうせっか コイン判定");
+      if (!isSessionAlive(sid)) return;
+      if (heads) {
+        const bonus = extractNum(atkEffStr, 20);
+        dmg += bonus;
+        addLog(`🪙 コイン表！「でんこうせっか」に+${bonus}ダメージ追加！`, "important");
+      } else {
+        addLog(`🪙 コイン裏！追加ダメージなし。`, "info");
+      }
+    }
+
+    // ダブルターボエネルギーがついている場合はダメージ-20
+    if (dmg > 0) {
+      const dtCount = (atkSide.active.energies || []).filter((e) => String(e.name || "").includes("ダブルターボ")).length;
+      if (dtCount > 0) dmg = Math.max(0, dmg - dtCount * 20);
     }
 
     if (atk.name === "バーニングダーク") {
@@ -2059,17 +2461,137 @@ if (dmg > 0 && defSide.active && defSide.active.card) {
       }
     }
 
-    // 5. ザシアンV「ブレイブキャリバー」（次の自分の番、このポケモンはワザが使えない）
-    if (String(atk.name || "").includes("ブレイブキャリバー") && atkSide.active) {
+   // 5. ザシアンV「ブレイブキャリバー」（次の自分の番、ワザが使えない）
+    if (atkName.includes("ブレイブキャリバー") && atkSide.active) {
+      atkSide.active.cantAttackName = "";
       atkSide.active.cantAttackTurn = G.turn + 2;
       addLog(`⚔️ ${atkSide.active.card.name}は「ブレイブキャリバー」の反動で、次の自分の番ワザが使えない！`, "info");
     }
 
+    // 6. メガルカリオex「メガブレイブ」（次の自分の番、このポケモンは「メガブレイブ」が使えない）
+    if (atkName.includes("メガブレイブ") && atkSide.active) {
+      atkSide.active.cantAttackName = activeAtk.name;
+      atkSide.active.cantAttackTurn = G.turn + 2;
+      addLog(`✊ ${atkSide.active.card.name}は「メガブレイブ」の反動で、次の自分の番「メガブレイブ」が使えない！`, "info");
+    }
+
+    // 7. サイコトリップ（相手バトルポケモンをこんらんにする）
+    if (atkName.includes("サイコトリップ") && defSide.active && defSide.active.damage < getMaxHp(defSide.active)) {
+      const blockedByFestival = typeof isFestivalStadiumActive === "function" && isFestivalStadiumActive() && (defSide.active.energies || []).length > 0;
+      if (!defRockProtected && !blockedByFestival) {
+        if (!defSide.active.status) clearSlotStatus(defSide.active);
+        defSide.active.status.special = "confused";
+        addLog(`💫 「サイコトリップ」の効果で${defSide.name}の${defSide.active.card.name}をこんらんにした！`, "info");
+        renderBattleArena();
+      }
+    }
+
+    // 8. とっしん（自分バトル場にも反動ダメージ）
+    if (atkName.includes("とっしん") && atkSide.active) {
+      const recoil = extractNum(atkEffStr, 10);
+      atkSide.active.damage += recoil;
+      addLog(`💥 「とっしん」の反動で${atkSide.active.card.name}にも${recoil}ダメージ！`, "attack");
+      renderBattleArena();
+      await playDamageHitEffect(attackerKey, recoil, "", sid);
+      if (!isSessionAlive(sid)) return;
+    }
+
+    // 9. かそくづき（山札から基本闘エネルギーを1枚自分のポケモンにつける）
+    if (atkName.includes("かそくづき")) {
+      const isBasicFight = (c) =>
+        c && c.category === "energy" &&
+        (c.type === "闘" || String(c.name || "").includes("闘")) &&
+        !/(ロック|特殊|ジェット|ルミナス|ネオアッパー|レガシー|ミスト|ダブルターボ)/.test(String(c.name || ""));
+      const fightEne = atkSide.deck.find(isBasicFight);
+      const mySlots = [atkSide.active, ...atkSide.bench].filter(Boolean);
+      if (fightEne && mySlots.length > 0) {
+        if (attackerKey === "ai") {
+          atkSide.deck = atkSide.deck.filter((x) => x.uid !== fightEne.uid);
+          const target = atkSide.bench[0] || atkSide.active;
+          target.energies.push(fightEne);
+          shuffle(atkSide.deck);
+          addLog(`✊ AIは「かそくづき」で山札の${fightEne.name}を${target.card.name}につけた！`, "trainer");
+          renderBattleArena();
+        } else {
+          await new Promise((resolve) => {
+            openSelectModal("✊ かそくづき：エネルギー加速", `山札の「${fightEne.name}」をつける自分のポケモンを選択`, mySlots.map((sl) => ({
+              label: `${sl === atkSide.active ? "【バトル場】" : "【ベンチ】"}${sl.card.name}（現在エネ${sl.energies.length}）`,
+              photoUrl: sl.card.photoUrl,
+              card: sl.card,
+              onPick: () => {
+                const real = atkSide.deck.find(isBasicFight);
+                if (real) {
+                  atkSide.deck = atkSide.deck.filter((x) => x.uid !== real.uid);
+                  sl.energies.push(real);
+                  shuffle(atkSide.deck);
+                  addLog(`✊ 「かそくづき」で${sl.card.name}に${real.name}をつけた！`, "trainer");
+                  renderBattleArena();
+                }
+                resolve();
+              }
+            })), true, () => resolve());
+          });
+          if (!isSessionAlive(sid)) return;
+        }
+      }
+    }
+
+   const targetAtkObj = typeof activeAtk !== "undefined" ? activeAtk : atk;
+
+    // 効果欄の特殊状態付与（「相手のバトルポケモンをどくにする」等）の自動処理
+    const statusSpec = typeof getStatusAttackSpec === "function" ? getStatusAttackSpec(targetAtkObj) : null;
+    if (statusSpec && defSide.active && defSide.active.damage < getMaxHp(defSide.active)) {
+      let condOk = true;
+      if (statusSpec.needHeads) {
+        if (!didFlipCoin) {
+          const isH = await playUtilityCoinFlip(`${targetAtkObj.name} コイン判定`);
+          if (!isSessionAlive(sid)) return;
+          coinHeadsCount = isH ? 1 : 0;
+          didFlipCoin = true;
+        }
+        condOk = coinHeadsCount > 0;
+      }
+      if (condOk) {
+        const blockedByFestival = typeof isFestivalStadiumActive === "function" && isFestivalStadiumActive() && (defSide.active.energies || []).length > 0;
+        if (defRockProtected) {
+          addLog(`🪨 ${defSide.name}の${defSide.active.card.name}はロックとうエネルギーの効果で特殊状態にならなかった！`, "info");
+        } else if (blockedByFestival) {
+          addLog(`🏮 お祭り会場の効果で${defSide.name}の${defSide.active.card.name}は特殊状態にならなかった！`, "info");
+        } else {
+          if (!defSide.active.status) clearSlotStatus(defSide.active);
+          const appliedLabels = [];
+          statusSpec.statuses.forEach((st) => {
+            if (st === "poison") defSide.active.status.poison = true;
+            else if (st === "burn") defSide.active.status.burn = true;
+            else defSide.active.status.special = st;
+            if (STATUS_BADGE_META[st]) appliedLabels.push(STATUS_BADGE_META[st].label);
+          });
+          if (appliedLabels.length > 0) {
+            addLog(`⚡ 「${targetAtkObj.name}」の効果で${defSide.name}の${defSide.active.card.name}を「${appliedLabels.join("・")}」にした！`, "info");
+            renderBattleArena();
+          }
+        }
+      }
+    }
+
+    // ベンチ狙撃ワザ（こおりのつぶて・ダークフロスト等）の自動処理
+    const benchSnipeSpec = typeof getBenchSnipeSpec === "function" ? getBenchSnipeSpec(targetAtkObj) : null;
+    if (benchSnipeSpec && defSide.bench.length > 0) {
+      await applyBenchSnipeEffect(attackerKey, defKey, targetAtkObj, benchSnipeSpec, sid);
+      if (!isSessionAlive(sid) || G.phase === "over") return;
+    }
+
     // 自動対応済みの専用ワザは、手動モードONでない限り手動メニューを重複表示しない
-    const autoAtkKeywords = ["はどうづき", "チェインボルト", "イレイザーボール", "フルムーンロンド", "マッドバイト", "ともだちのわ", "ブレイブキャリバー"];
-    const isAutoHandledAtk = autoAtkKeywords.some((kw) => String(atk.name || "").includes(kw));
-    if (attackerKey === "player" && (forceManualEffect || (!isAutoHandledAtk && needsManualAttackEffect(atk)))) {
-      await openManualAttackEffectLoop(atk, sid);
+    const autoAtkKeywords = [
+      "はどうづき", "チェインボルト", "イレイザーボール", "フルムーンロンド",
+      "マッドバイト", "ともだちのわ", "ブレイブキャリバー", "メガブレイブ",
+      "ロケットラッシュ", "コスモビーム", "ダークフロスト", "ワイルドブレス",
+      "ねくびをかく", "でんこうせっか", "サイコトリップ", "とっしん",
+      "かそくづき", "ほうせきごっこ"
+    ];
+    const isAutoHandledAtk = Boolean(benchSnipeSpec) || Boolean(coinSpec) || Boolean(statusSpec) || autoAtkKeywords.some((kw) => String(targetAtkObj.name || "").includes(kw));
+    if (attackerKey === "player" && (forceManualEffect || (!isAutoHandledAtk && needsManualAttackEffect(targetAtkObj)))) {
+      await openManualAttackEffectLoop(targetAtkObj, sid);
       if (!isSessionAlive(sid) || G.phase === "over") return;
     }
 
@@ -6433,8 +6955,8 @@ if (eff === "iono_attach_hand_lightning") {
     const atks = sl.card.attacks || [];
     if (atks.length === 0) return toast("このポケモンにワザが登録されていません");
 
-    const opts = atks.map((a, idx) => {
-      const lockedByRecoil = sl.cantAttackTurn === G.turn;
+   const opts = atks.map((a, idx) => {
+      const lockedByRecoil = sl.cantAttackTurn === G.turn && (!sl.cantAttackName || sl.cantAttackName === a.name);
       const ok = !lockedByRecoil && getEffectiveEnergyCount(sl) >= a.cost;
       const isManual = forceManual || needsManualAttackEffect(a);
       return {
@@ -6994,12 +7516,13 @@ if (eff === "iono_attach_hand_lightning") {
           <input type="text" class="form-control sp-from" value="${esc(s.evolvesFrom || "")}" placeholder="進化元(例:ラルトス)" style="padding:4px 6px;font-size:11px;" />
           <input type="number" class="form-control sp-ret" value="${s.retreat ?? 1}" min="0" max="5" placeholder="にげる" style="padding:4px 6px;font-size:11px;" />
         </div>
-       <div style="font-size:10px;font-weight:800;color:#64748b;margin-bottom:2px;">ワザ1（ワザ名 / エネ数 / ダメージ）</div>
+<div style="font-size:10px;font-weight:800;color:#64748b;margin-bottom:2px;">ワザ1（ワザ名 / エネ数 / ダメージ）</div>
         <div style="display:grid;grid-template-columns:2fr 0.8fr 1fr;gap:4px;margin-bottom:4px;">
           <input type="text" class="form-control sp-a0-name" value="${esc(a0.name)}" placeholder="ワザ1名" style="padding:4px 6px;font-size:11px;" />
           <input type="number" class="form-control sp-a0-cost" value="${a0.cost}" min="0" max="6" placeholder="エネ" style="padding:4px;font-size:11px;" />
           <input type="number" class="form-control sp-a0-dmg" value="${a0.damage}" min="0" step="10" placeholder="ダメ" style="padding:4px;font-size:11px;" />
         </div>
+        <input type="text" class="form-control sp-a0-effect" value="${esc(a0.effect || "")}" placeholder="ワザ1効果テキスト（例：相手のバトルポケモンをどくにする）" style="padding:4px 6px;font-size:11px;margin-bottom:4px;" />
         <select class="form-control sp-a0-efftype" style="padding:4px 6px;font-size:11px;margin-bottom:5px;">
           <option value="none" ${(a0.effectType || "none") === "none" ? "selected" : ""}>ワザ1効果：なし（テキスト自動判定）</option>
           <option value="switch_opp_def" ${a0.effectType === "switch_opp_def" ? "selected" : ""}>ワザ1効果：相手バトル場とベンチ入替（相手が選ぶ）</option>
@@ -7011,6 +7534,7 @@ if (eff === "iono_attach_hand_lightning") {
           <input type="number" class="form-control sp-a1-cost" value="${a1.cost ?? 2}" min="0" max="6" placeholder="エネ" style="padding:4px;font-size:11px;" />
           <input type="number" class="form-control sp-a1-dmg" value="${a1.damage ?? 0}" min="0" step="10" placeholder="ダメ" style="padding:4px;font-size:11px;" />
         </div>
+        <input type="text" class="form-control sp-a1-effect" value="${esc(a1.effect || "")}" placeholder="ワザ2効果テキスト（例：コインを2回投げ、オモテの数×30ダメージ）" style="padding:4px 6px;font-size:11px;margin-bottom:4px;" />
         <select class="form-control sp-a1-efftype" style="padding:4px 6px;font-size:11px;">
           <option value="none" ${(a1.effectType || "none") === "none" ? "selected" : ""}>ワザ2効果：なし（テキスト自動判定）</option>
           <option value="switch_opp_def" ${a1.effectType === "switch_opp_def" ? "selected" : ""}>ワザ2効果：相手バトル場とベンチ入替（相手が選ぶ）</option>
@@ -7091,20 +7615,20 @@ if (eff === "iono_attach_hand_lightning") {
           if (row.querySelector(".sp-from")) nextSpec.evolvesFrom = row.querySelector(".sp-from").value.trim();
           if (row.querySelector(".sp-ret")) nextSpec.retreat = Math.max(0, Number(row.querySelector(".sp-ret").value) || 0);
 
-         const a0Name = row.querySelector(".sp-a0-name") ? row.querySelector(".sp-a0-name").value.trim() : "たいあたり";
+        const a0Name = row.querySelector(".sp-a0-name") ? row.querySelector(".sp-a0-name").value.trim() : "たいあたり";
           const a0Cost = row.querySelector(".sp-a0-cost") ? Math.max(0, Number(row.querySelector(".sp-a0-cost").value) || 0) : 1;
           const a0Dmg = row.querySelector(".sp-a0-dmg") ? Math.max(0, Number(row.querySelector(".sp-a0-dmg").value) || 0) : 40;
+          const a0Effect = row.querySelector(".sp-a0-effect") ? row.querySelector(".sp-a0-effect").value.trim() : "";
           const a0EffType = row.querySelector(".sp-a0-efftype") ? row.querySelector(".sp-a0-efftype").value : "none";
-          const prevA0Eff = (it.spec.attacks && it.spec.attacks[0] && it.spec.attacks[0].effect) || "";
-          const attacks = [{ name: a0Name || "ワザ1", cost: a0Cost, damage: a0Dmg, effect: prevA0Eff, effectType: a0EffType }];
+          const attacks = [{ name: a0Name || "ワザ1", cost: a0Cost, damage: a0Dmg, effect: a0Effect, effectType: a0EffType }];
 
           const a1Name = row.querySelector(".sp-a1-name") ? row.querySelector(".sp-a1-name").value.trim() : "";
           if (a1Name) {
             const a1Cost = row.querySelector(".sp-a1-cost") ? Math.max(0, Number(row.querySelector(".sp-a1-cost").value) || 0) : 2;
             const a1Dmg = row.querySelector(".sp-a1-dmg") ? Math.max(0, Number(row.querySelector(".sp-a1-dmg").value) || 0) : 0;
-          const a1EffType = row.querySelector(".sp-a1-efftype") ? row.querySelector(".sp-a1-efftype").value : "none";
-            const prevA1Eff = (it.spec.attacks && it.spec.attacks[1] && it.spec.attacks[1].effect) || "";
-            attacks.push({ name: a1Name, cost: a1Cost, damage: a1Dmg, effect: prevA1Eff, effectType: a1EffType });
+            const a1Effect = row.querySelector(".sp-a1-effect") ? row.querySelector(".sp-a1-effect").value.trim() : "";
+            const a1EffType = row.querySelector(".sp-a1-efftype") ? row.querySelector(".sp-a1-efftype").value : "none";
+            attacks.push({ name: a1Name, cost: a1Cost, damage: a1Dmg, effect: a1Effect, effectType: a1EffType });
           }
           const abilityName = row.querySelector(".sp-ab-name") ? row.querySelector(".sp-ab-name").value.trim() : "";
           const abilityType = row.querySelector(".sp-ab-type") ? row.querySelector(".sp-ab-type").value : "none";
