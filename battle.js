@@ -7567,6 +7567,8 @@ if (eff === "iono_attach_hand_lightning") {
     if (!selVal.startsWith("user:")) return;
     const items = getUniqueDeckCardsInfo(selVal);
     const body = document.getElementById("btlSpecsList");
+    const catFilterEl = document.getElementById("btlSpecsCatFilter");
+    const cardSelectEl = document.getElementById("btlSpecsCardSelect");
 
     body.innerHTML = items.map((it, idx) => {
       const s = it.spec;
@@ -7591,6 +7593,44 @@ if (eff === "iono_attach_hand_lightning") {
       `;
     }).join("");
 
+    const applySpecsFilter = (rebuildCardOptions = false) => {
+      const catVal = catFilterEl ? catFilterEl.value : "all";
+      const rows = [...body.querySelectorAll(".btl-spec-row")];
+
+      if (rebuildCardOptions && cardSelectEl) {
+        const matched = rows.filter((row) => {
+          const rowCat = row.querySelector(".sp-cat")?.value || "pokemon";
+          return catVal === "all" || rowCat === catVal;
+        });
+        cardSelectEl.innerHTML =
+          `<option value="all">該当カードすべて（${matched.length}種）</option>` +
+          matched.map((row) => {
+            const idx = Number(row.dataset.idx);
+            const name = items[idx]?.binder?.name || "";
+            return `<option value="${idx}">${esc(name)}</option>`;
+          }).join("");
+        cardSelectEl.value = "all";
+      }
+
+      const selectedIdx = cardSelectEl ? cardSelectEl.value : "all";
+      rows.forEach((row) => {
+        const rowCat = row.querySelector(".sp-cat")?.value || "pokemon";
+        const catMatch = catVal === "all" || rowCat === catVal;
+        const cardMatch = selectedIdx === "all" || row.dataset.idx === selectedIdx;
+        row.style.display = (catMatch && cardMatch) ? "" : "none";
+      });
+      body.scrollTop = 0;
+    };
+
+    if (catFilterEl) {
+      catFilterEl.value = "all";
+      catFilterEl.onchange = () => applySpecsFilter(true);
+    }
+    if (cardSelectEl) {
+      cardSelectEl.onchange = () => applySpecsFilter(false);
+    }
+    applySpecsFilter(true);
+
     body.querySelectorAll(".sp-cat").forEach((sel) => {
       sel.addEventListener("change", (e) => {
         const row = e.target.closest(".btl-spec-row");
@@ -7598,6 +7638,7 @@ if (eff === "iono_attach_hand_lightning") {
         const newCat = e.target.value;
         const fieldsBox = row.querySelector(".sp-fields");
         if (fieldsBox) fieldsBox.innerHTML = renderSpecRowFieldsHtml(newCat, { ...it.spec, category: newCat });
+        applySpecsFilter(true);
       });
     });
 
@@ -8194,10 +8235,24 @@ if (eff === "iono_attach_hand_lightning") {
       <div id="btlSpecsModal" class="modal-backdrop" style="z-index:225;">
         <div class="modal-dialog">
           <div class="modal-header">
-            <h3 class="modal-title">📝 カードのワザ・HP・弱点設定</h3>
+            <h3 class="modal-title">📝 カードのワザ・特性・効果設定</h3>
             <button id="btlCloseSpecsBtn" class="modal-close-x" type="button">✕</button>
           </div>
-          <div id="btlSpecsList" style="max-height:58dvh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px;"></div>
+          <div style="display:grid;grid-template-columns:1fr 1.3fr;gap:6px;margin-bottom:8px;">
+            <select id="btlSpecsCatFilter" class="form-control" style="padding:6px 8px;font-size:12px;font-weight:800;">
+              <option value="all">📋 すべて表示</option>
+              <option value="pokemon">👾 ポケモン</option>
+              <option value="goods">🎒 グッズ</option>
+              <option value="tool">🛠️ どうぐ</option>
+              <option value="support">🧑 サポート</option>
+              <option value="stadium">🏟️ スタジアム</option>
+              <option value="energy">🔋 エネルギー</option>
+            </select>
+            <select id="btlSpecsCardSelect" class="form-control" style="padding:6px 8px;font-size:12px;font-weight:800;">
+              <option value="all">カードを選択（すべて）</option>
+            </select>
+          </div>
+          <div id="btlSpecsList" style="max-height:54dvh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px;"></div>
           <button id="btlSaveSpecsBtn" class="btn-save-solid" type="button">設定を保存</button>
         </div>
       </div>
