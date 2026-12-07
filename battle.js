@@ -5043,13 +5043,13 @@ function useStadiumEffect(sideKey) {
     const eff = st.trainerEffect || "none";
     const side = G[sideKey];
 
-   if (eff === "stadium_search_basic") {
+ if (eff === "stadium_search_basic") {
       if (side.bench.length >= 5) return toast("ベンチがいっぱいです（最大5匹）");
       const cands = side.deck.filter((c) => c.category === "pokemon" && getNormalizedStage(c) === "たね");
       if (cands.length === 0) return toast("山札にたねポケモンがいません");
       const uMap = new Map();
       cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`🏟️ ${st.name}`, "ベンチに出すたねポケモンを1枚選んでください", [
+      const opts = [
         {
           label: "⏭️ 対象なし（ベンチに出さず山札を切る）",
           onPick: () => {
@@ -5058,8 +5058,10 @@ function useStadiumEffect(sideKey) {
             addLog(`🏟️ スタジアム「${st.name}」の効果を使用したが、ベンチには出さず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        },
-        ...[...uMap.values()].map((c) => ({
+        }
+      ];
+      [...uMap.values()].forEach((c) => {
+        opts.push({
           label: `${c.name}（HP ${c.hp || 70}）`,
           photoUrl: c.photoUrl,
           card: c,
@@ -5074,8 +5076,9 @@ function useStadiumEffect(sideKey) {
               renderBattleArena();
             }
           }
-        }))
-      ], true);
+        });
+      });
+      openSelectModal(`🏟️ ${st.name}`, "ベンチに出すたねポケモンを1枚選んでください", opts, true);
       return;
     }
 
@@ -5102,7 +5105,7 @@ function useStadiumEffect(sideKey) {
       if (enes.length === 0) return toast("山札にエネルギーがありません");
       const uMap = new Map();
       enes.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`🏟️ ${st.name}`, "手札に加えるエネルギーを1枚選んでください", [
+      const opts = [
         {
           label: "⏭️ 対象なし（手札に加えず山札を切る）",
           onPick: () => {
@@ -5111,8 +5114,10 @@ function useStadiumEffect(sideKey) {
             addLog(`🏟️ スタジアム「${st.name}」の効果を使用したが、手札には加えず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        },
-        ...[...uMap.values()].map((c) => ({
+        }
+      ];
+      [...uMap.values()].forEach((c) => {
+        opts.push({
           label: c.name,
           photoUrl: c.photoUrl,
           card: c,
@@ -5128,8 +5133,9 @@ function useStadiumEffect(sideKey) {
               renderBattleArena();
             }
           }
-        }))
-      ], true);
+        });
+      });
+      openSelectModal(`🏟️ ${st.name}`, "手札に加えるエネルギーを1枚選んでください", opts, true);
       return;
     }
 
@@ -5590,11 +5596,11 @@ if (eff === "stadium_prism_tower") {
       return;
     }
 
-    if (eff === "search_any") {
+  if (eff === "search_any") {
       if (side.deck.length === 0) return toast("山札が0枚です");
       const uMap = new Map();
       side.deck.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`✨ 特性「${abName}」`, "山札から手札に加えるカードを1枚選んでください", [
+      const opts = [
         {
           label: "⏭️ 対象なし（手札に加えず山札を切る）",
           onPick: () => {
@@ -5603,8 +5609,10 @@ if (eff === "stadium_prism_tower") {
             addLog(`✨ ${card.name}の特性「${abName}」を使用したが、手札には加えず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        },
-        ...[...uMap.values()].map((c) => ({
+        }
+      ];
+      [...uMap.values()].forEach((c) => {
+        opts.push({
           label: c.name,
           photoUrl: c.photoUrl,
           card: c,
@@ -5620,8 +5628,9 @@ if (eff === "stadium_prism_tower") {
               renderBattleArena();
             }
           }
-        }))
-      ], true);
+        });
+      });
+      openSelectModal(`✨ 特性「${abName}」`, "山札から手札に加えるカードを1枚選んでください", opts, true);
       return;
     }
 
@@ -5631,7 +5640,7 @@ if (eff === "stadium_prism_tower") {
       if (cands.length === 0) return toast("山札にたねポケモンがいません");
       const uMap = new Map();
       cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`✨ 特性「${abName}」`, "ベンチに出すたねポケモンを1枚選んでください", [
+      const opts = [
         {
           label: "⏭️ 対象なし（ベンチに出さず山札を切る）",
           onPick: () => {
@@ -5640,8 +5649,10 @@ if (eff === "stadium_prism_tower") {
             addLog(`✨ ${card.name}の特性「${abName}」を使用したが、ベンチには出さず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        },
-        ...[...uMap.values()].map((c) => ({
+        }
+      ];
+      [...uMap.values()].forEach((c) => {
+        opts.push({
           label: `${c.name}（HP ${c.hp || 70}）`,
           photoUrl: c.photoUrl,
           card: c,
@@ -5656,8 +5667,9 @@ if (eff === "stadium_prism_tower") {
               renderBattleArena();
             }
           }
-        }))
-      ], true);
+        });
+      });
+      openSelectModal(`✨ 特性「${abName}」`, "ベンチに出すたねポケモンを1枚選んでください", opts, true);
       return;
     }
 
@@ -5669,35 +5681,9 @@ if (eff === "stadium_prism_tower") {
       const targets = [side.active, ...side.bench].filter(Boolean);
       const uMap = new Map();
       enes.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      const eneOpts = [...uMap.values()].map((e) => ({
-        label: e.name,
-        photoUrl: e.photoUrl,
-        card: e,
-        onPick: () => {
-          openSelectModal(`✨ 特性「${abName}」（2/2：つける先）`, `${e.name}をつける自分のポケモンを選択`, targets.map((sl) => ({
-            label: `${sl === side.active ? "【バトル場】" : "【ベンチ】"}${sl.card.name}（エネ${sl.energies.length}）`,
-            photoUrl: sl.card.photoUrl,
-            card: sl.card,
-            onPick: () => {
-              const real = srcArr.find((x) => x.name === e.name && x.category === "energy");
-              if (real) {
-                if (fromDeck) {
-                  side.deck = side.deck.filter((x) => x.uid !== real.uid);
-                  shuffle(side.deck);
-                } else {
-                  side.discard = side.discard.filter((x) => x.uid !== real.uid);
-                }
-                sl.energies.push(real);
-                markUsed();
-                addLog(`✨ ${card.name}の特性「${abName}」で${sl.card.name}に${real.name}をつけた！`, "trainer");
-                renderBattleArena();
-              }
-            }
-          })), true);
-        }
-      }));
+      const eneOpts = [];
       if (fromDeck) {
-        eneOpts.unshift({
+        eneOpts.push({
           label: "⏭️ 対象なし（つけずに山札を切る）",
           onPick: () => {
             shuffle(side.deck);
@@ -5707,6 +5693,35 @@ if (eff === "stadium_prism_tower") {
           }
         });
       }
+      [...uMap.values()].forEach((e) => {
+        eneOpts.push({
+          label: e.name,
+          photoUrl: e.photoUrl,
+          card: e,
+          onPick: () => {
+            openSelectModal(`✨ 特性「${abName}」（2/2：つける先）`, `${e.name}をつける自分のポケモンを選択`, targets.map((sl) => ({
+              label: `${sl === side.active ? "【バトル場】" : "【ベンチ】"}${sl.card.name}（エネ${sl.energies.length}）`,
+              photoUrl: sl.card.photoUrl,
+              card: sl.card,
+              onPick: () => {
+                const real = srcArr.find((x) => x.name === e.name && x.category === "energy");
+                if (real) {
+                  if (fromDeck) {
+                    side.deck = side.deck.filter((x) => x.uid !== real.uid);
+                    shuffle(side.deck);
+                  } else {
+                    side.discard = side.discard.filter((x) => x.uid !== real.uid);
+                  }
+                  sl.energies.push(real);
+                  markUsed();
+                  addLog(`✨ ${card.name}の特性「${abName}」で${sl.card.name}に${real.name}をつけた！`, "trainer");
+                  renderBattleArena();
+                }
+              }
+            })), true);
+          }
+        });
+      });
       openSelectModal(`✨ 特性「${abName}」（1/2：エネ選択）`, `${fromDeck ? "山札" : "トラッシュ"}からつけるエネルギーを選択`, eneOpts, true);
       return;
     }
