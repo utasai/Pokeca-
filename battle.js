@@ -4814,11 +4814,22 @@ window.runAiTurn = runAiTurn;
     document.getElementById("btlTrashModal").classList.add("is-open");
   }
 
+  function openTrashZoom(cardsList, idx, ownerKey) {
+    if (!cardsList || cardsList.length === 0) return;
+    zoomState = {
+      mode: "trash",
+      idx: Math.max(0, Math.min(cardsList.length - 1, Number(idx) || 0)),
+      owner: ownerKey,
+      list: cardsList
+    };
+    renderCardZoom();
+    document.getElementById("btlHandZoomOverlay").classList.add("is-open");
+  }
+
   function closeTrashModal() {
     const el = document.getElementById("btlTrashModal");
     if (el) el.classList.remove("is-open");
   }
-
   /* ================= 手札・場のポケモン・トラッシュ・スタジアム 共通拡大ビューア ================= */
   function getHandActionMeta(card) {
     if (!G || !card) return { label: "使えません", disabled: true };
@@ -5722,35 +5733,7 @@ if (eff === "stadium_prism_tower") {
           }
         });
       });
-      openSelectModal(`✨ 特性「${abName}」（1/2：エネ選択）`, `${fromDeck ? "山札" : "トラッシュ"}からつけるエネルギーを選択`, eneOpts, true);
-      return;
-    }
-        label: e.name,
-        photoUrl: e.photoUrl,
-        card: e,
-        onPick: () => {
-          openSelectModal(`✨ 特性「${abName}」（2/2：つける先）`, `${e.name}をつける自分のポケモンを選択`, targets.map((sl) => ({
-            label: `${sl === side.active ? "【バトル場】" : "【ベンチ】"}${sl.card.name}（エネ${sl.energies.length}）`,
-            photoUrl: sl.card.photoUrl,
-            card: sl.card,
-            onPick: () => {
-              const real = srcArr.find((x) => x.name === e.name && x.category === "energy");
-              if (real) {
-                if (fromDeck) {
-                  side.deck = side.deck.filter((x) => x.uid !== real.uid);
-                  shuffle(side.deck);
-                } else {
-                  side.discard = side.discard.filter((x) => x.uid !== real.uid);
-                }
-                sl.energies.push(real);
-                markUsed();
-                addLog(`✨ ${card.name}の特性「${abName}」で${sl.card.name}に${real.name}をつけた！`, "trainer");
-                renderBattleArena();
-              }
-            }
-          })), true);
-        }
-      })), true);
+    openSelectModal(`✨ 特性「${abName}」（1/2：エネ選択）`, `${fromDeck ? "山札" : "トラッシュ"}からつけるエネルギーを選択`, eneOpts, true);
       return;
     }
 
