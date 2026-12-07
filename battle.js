@@ -1275,8 +1275,9 @@ function closeTrashModal() {
     G.activeSide = sideKey;
     G.energyAttachedThisTurn = false;
     G.supporterUsedThisTurn = false;
-    G.retreatedThisTurn = false;
+   G.retreatedThisTurn = false;
     G.stadiumUsedThisTurn = false;
+    G.stadiumPlayedThisTurn = false;
     G.fightingBonusThisTurn = 0;
     G.kieranDmgBonusThisTurn = 0;
     G.rocketSupportUsedThisTurn = false;
@@ -2581,7 +2582,48 @@ if (dmg > 0 && defSide.active && defSide.active.card) {
       if (!isSessionAlive(sid) || G.phase === "over") return;
     }
 
-    // 自動対応済みの専用ワザは、手動モードONでない限り手動メニューを重複表示しない
+    // 自動対応// ワザ効果の「このポケモンについているエネルギーをN個（選び、）トラッシュ」を自動処理
+    const atkEffNorm = norm((typeof targetAtkObj !== "undefined" ? targetAtkObj.effect : atk.effect) || "");
+    if (atkSide.active && atkSide.active.energies.length > 0 && atkEffNorm.includes("エネルギー") && atkEffNorm.includes("トラッシュ") && !atkEffNorm.includes("相手")) {
+      const sl = atkSide.active;
+      const isAllTrash = atkEffNorm.includes("すべてトラッシュ");
+      const mCnt = atkEffNorm.match(/エネルギーを(\d+)個/);
+      const trashNeed = isAllTrash ? sl.energies.length : (mCnt ? Math.min(sl.energies.length, Number(mCnt[1])) : 1);
+
+      if (isAllTrash || attackerKey === "ai") {
+        for (let ti = 0; ti < trashNeed; ti++) {
+          const popped = sl.energies.pop();
+          if (popped) atkSide.discard.push(popped);
+        }
+        addLog(`🔋 ワザ効果で${sl.card.name}のエネルギーを${trashNeed}個トラッシュした。`, "info");
+        renderBattleArena();
+      } else {
+        await new Promise((resolve) => {
+          const pickTrashEne = (left) => {
+            if (left <= 0 || sl.energies.length === 0) {
+              resolve();
+              return;
+            }
+            openSelectModal(`🔋 トラッシュするエネルギーを選択（残り${left}個）`, `${sl.card.name}からトラッシュするエネルギーを選んでください`, sl.energies.map((e, ei) => ({
+              label: `${(TYPE_INFO[e.type] || TYPE_INFO["無色"]).icon} ${e.name}`,
+              photoUrl: e.photoUrl,
+              card: e,
+              onPick: () => {
+                const [removed] = sl.energies.splice(ei, 1);
+                atkSide.discard.push(removed);
+                addLog(`🔋 ワザ効果で${sl.card.name}の${removed.name}をトラッシュした。`, "info");
+                renderBattleArena();
+                pickTrashEne(left - 1);
+              }
+            })), false);
+          };
+          pickTrashEne(trashNeed);
+        });
+        if (!isSessionAlive(sid)) return;
+      }
+    }
+
+    // 自動対応済みの専用ワザは、手動モードONでない限り手動メニューを重複表示しない済みの専用ワザは、手動モードONでない限り手動メニューを重複表示しない
     const autoAtkKeywords = [
       "はどうづき", "チェインボルト", "イレイザーボール", "フルムーンロンド",
       "マッドバイト", "ともだちのわ", "ブレイブキャリバー", "メガブレイブ",
@@ -2703,11 +2745,16 @@ const swMode = getAttackSwitchOpponentMode(atk);
     };
 
     if (card.category === "stadium") {
+      if (sideKey === "player" && G.stadiumPlayedThisTurn) {
+        toast("スタジアムは1ターンに1枚までです");
+        return false;
+      }
       side.hand = side.hand.filter((c) => c.uid !== card.uid);
       if (G.stadium) side.discard.push(G.stadium);
       G.stadium = card;
       G.stadiumUsedThisTurn = false;
-      addLog(`🏟️ ${side.name}がスタジアム「${card.name}」を出した（中央ボタンで拡大確認できます）。`, "trainer");
+      if (sideKey === "player") G.stadiumPlayedThisTurn = true;
+      addLog(`🏟️ ${side.name}がスタジアム「${card.name}」を${G.stadium ? "場に出した" : "出した"}（中央ボタンで拡大確認できます）。`, "trainer");
       if (onDone) onDone();
       return { ok: true, summary: `スタジアム「${card.name}」を場に出した` };
     }
@@ -2781,7 +2828,17 @@ const swMode = getAttackSwitchOpponentMode(atk);
       } else {
         const uMap = new Map();
         cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-        openSelectModal(`📱 ${card.name}`, "山札から手札に加える非ルールポケモンを1枚選択", [...uMap.values()].map((c) => ({
+        openSelectModal(`📱 ${card.name}`, "山札から手札に加える非ルールポケモンを1枚選択", [
+          {
+            label: "⏭️ 対象なし（手札に加えず山札を切る）",
+            onPick: () => {
+              consumeCard();
+              shuffle(side.deck);
+              addLog(`📱 「${card.name}」を使用したが、手札には加えず山札を切った。`, "trainer");
+              if (onDone) onDone();
+            }
+          },
+          ...[...uMap.values()].map((c) => ({
           label: `${c.name}（${c.stage || "たね"}・HP ${c.hp || 70}）`,
           photoUrl: c.photoUrl,
           card: c,
@@ -2797,7 +2854,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
               if (onDone) onDone();
             }
           }
-        })), true);
+        }))], true);
         return { ok: true, summary: "" };
       }
     }
@@ -2822,7 +2879,17 @@ const swMode = getAttackSwitchOpponentMode(atk);
       } else {
         const uMap = new Map();
         cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-        openSelectModal(`🥊 ${card.name}`, "山札から闘たねポケモンまたは基本闘エネを1枚選択", [...uMap.values()].map((c) => ({
+       openSelectModal(`🥊 ${card.name}`, "山札から闘たねポケモンまたは基本闘エネを1枚選択", [
+          {
+            label: "⏭️ 対象なし（手札に加えず山札を切る）",
+            onPick: () => {
+              consumeCard();
+              shuffle(side.deck);
+              addLog(`🥊 「${card.name}」を使用したが、手札には加えず山札を切った。`, "trainer");
+              if (onDone) onDone();
+            }
+          },
+          ...[...uMap.values()].map((c) => ({
           label: c.category === "pokemon" ? `${c.name}（闘・たね・HP ${c.hp || 70}）` : `✊ ${c.name}`,
           photoUrl: c.photoUrl,
           card: c,
@@ -2838,7 +2905,7 @@ const swMode = getAttackSwitchOpponentMode(atk);
               if (onDone) onDone();
             }
           }
-        })), true);
+      }))], true);
         return { ok: true, summary: "" };
       }
     }
@@ -3026,26 +3093,37 @@ const swMode = getAttackSwitchOpponentMode(atk);
         addLog(`📡 AIが「${card.name}」で${chosen.name}を手札に加えた！`, "trainer");
         if (onDone) onDone();
         return { ok: true, summary: `${chosen.name}を手札に加えた` };
-      } else {
+    } else {
         const uMap = new Map();
         cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-        openSelectModal(`📡 ${card.name}`, "山札から手札に加えるロケット団のサポートを1枚選択", [...uMap.values()].map((c) => ({
-          label: `🧑 ${c.name}`,
-          photoUrl: c.photoUrl,
-          card: c,
-          onPick: () => {
-            const real = side.deck.find((x) => x.name === c.name && x.category === "support" && isRocketCard3(x));
-            if (real) {
+        openSelectModal(`📡 ${card.name}`, "山札から手札に加えるロケット団のサポートを1枚選択", [
+          {
+            label: "⏭️ 対象なし（手札に加えず山札を切る）",
+            onPick: () => {
               consumeCard();
-              side.deck = side.deck.filter((x) => x.uid !== real.uid);
-              side.hand.push(real);
               shuffle(side.deck);
-              if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], `📡 ${card.name}`);
-              addLog(`📡 「${card.name}」で${real.name}を手札に加えた！`, "trainer");
+              addLog(`📡 「${card.name}」を使用したが、手札には加えず山札を切った。`, "trainer");
               if (onDone) onDone();
             }
-          }
-        })), true);
+          },
+          ...[...uMap.values()].map((c) => ({
+            label: `🧑 ${c.name}`,
+            photoUrl: c.photoUrl,
+            card: c,
+            onPick: () => {
+              const real = side.deck.find((x) => x.name === c.name && x.category === "support" && isRocketCard3(x));
+              if (real) {
+                consumeCard();
+                side.deck = side.deck.filter((x) => x.uid !== real.uid);
+                side.hand.push(real);
+                shuffle(side.deck);
+                if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], `📡 ${card.name}`);
+                addLog(`📡 「${card.name}」で${real.name}を手札に加えた！`, "trainer");
+                if (onDone) onDone();
+              }
+            }
+          }))
+        ], true);
         return { ok: true, summary: "" };
       }
     }
@@ -3462,7 +3540,12 @@ const swMode = getAttackSwitchOpponentMode(atk);
           side.deck = side.deck.filter((x) => !pickedIds.has(x.uid));
           picked.forEach((p) => side.bench.push(createPokemonSlot(p, G.turn)));
           shuffle(side.deck);
-          addLog(`🖤 「${card.name}」で${picked.map((x) => x.name).join("・")}をベンチに出した！`, "trainer");
+          addLog(
+            picked.length > 0
+              ? `🖤 「${card.name}」で${picked.map((x) => x.name).join("・")}をベンチに出した！`
+              : `🖤 「${card.name}」を使用したが、ベンチには出さず山札を切った。`,
+            "trainer"
+          );
           if (onDone) onDone();
         };
         const pickProton = (picked) => {
@@ -3474,10 +3557,14 @@ const swMode = getAttackSwitchOpponentMode(atk);
           }
           const uMap = new Map();
           remain.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-          const opts = [];
-          if (picked.length > 0) {
-            opts.push({ label: `✅ 選んだ${picked.length}匹をベンチに出して確定`, onPick: () => finishProton(picked) });
-          }
+          const opts = [
+            {
+              label: picked.length === 0
+                ? "⏭️ 対象なし（ベンチに出さず山札を切る）"
+                : `✅ 選んだ${picked.length}匹をベンチに出して確定`,
+              onPick: () => finishProton(picked)
+            }
+          ];
           [...uMap.values()].forEach((c) => {
             opts.push({
               label: `🐾 ${c.name}（HP ${c.hp || 70}）`,
@@ -3705,15 +3792,22 @@ const swMode = getAttackSwitchOpponentMode(atk);
         addLog(`⚔️ AIが「${card.name}」で${picked.map((x) => x.name).join("・")}を手札に加えた！`, "trainer");
         if (onDone) onDone();
         return { ok: true, summary: `ポケモンV ${picked.length}枚を手札に加えた` };
-      } else {
+     } else {
         const finishGypso = (picked) => {
           const pickedIds = new Set(picked.map((x) => x.uid));
           consumeCard();
           side.deck = side.deck.filter((x) => !pickedIds.has(x.uid));
           side.hand.push(...picked);
           shuffle(side.deck);
-          if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase(picked, `⚔️ ${card.name}（${picked.length}枚）`);
-          addLog(`⚔️ 「${card.name}」で${picked.map((x) => x.name).join("・")}を手札に加えた！`, "trainer");
+          if (picked.length > 0 && typeof enqueuePlayerHandShowcase === "function") {
+            enqueuePlayerHandShowcase(picked, `⚔️ ${card.name}（${picked.length}枚）`);
+          }
+          addLog(
+            picked.length > 0
+              ? `⚔️ 「${card.name}」で${picked.map((x) => x.name).join("・")}を手札に加えた！`
+              : `⚔️ 「${card.name}」を使用したが、手札には加えず山札を切った。`,
+            "trainer"
+          );
           if (onDone) onDone();
         };
         const pickGypso = (picked) => {
@@ -3725,10 +3819,14 @@ const swMode = getAttackSwitchOpponentMode(atk);
           }
           const uMap = new Map();
           remain.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-          const opts = [];
-          if (picked.length > 0) {
-            opts.push({ label: `✅ 選んだ${picked.length}枚を手札に加えて確定`, onPick: () => finishGypso(picked) });
-          }
+          const opts = [
+            {
+              label: picked.length === 0
+                ? "⏭️ 対象なし（手札に加えず山札を切る）"
+                : `✅ 選んだ${picked.length}枚を手札に加えて確定`,
+              onPick: () => finishGypso(picked)
+            }
+          ];
           [...uMap.values()].forEach((c) => {
             opts.push({
               label: `⚔️ ${c.name}（HP ${c.hp || 220}）`,
@@ -3839,46 +3937,54 @@ const swMode = getAttackSwitchOpponentMode(atk);
           if (gotCards.length > 0) enqueuePlayerHandShowcase(gotCards, "🔍 山札から手札へ！");
           if (onDone) onDone();
         };
-        const stepTool = () => {
+     const stepTool = () => {
           const curTools = side.deck.filter((c) => c.category === "tool");
           if (curTools.length === 0) { finishArven(); return; }
           const uMap = new Map();
           curTools.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-          openSelectModal(`${card.name}（2/2：ポケモンのどうぐ）`, "山札から手札に加えるどうぐを1枚選択（不要なら✕）", [...uMap.values()].map((c) => ({
-            label: `${c.name}${c.effectText ? ` — ${c.effectText}` : ""}`,
-            photoUrl: c.photoUrl,
-            onPick: () => {
-              const real = side.deck.find((x) => x.name === c.name && x.category === "tool");
-              if (real) {
-                side.deck = side.deck.filter((x) => x.uid !== real.uid);
-                side.hand.push(real);
-                pendingHandUids.add(real.uid);
-                gotNames.push(real.name);
-                gotCards.push(real);
+          openSelectModal(`${card.name}（2/2：ポケモンのどうぐ）`, "山札から手札に加えるどうぐを1枚選択", [
+            { label: "⏭️ 対象なし（どうぐは選ばず山札を切る）", onPick: finishArven },
+            ...[...uMap.values()].map((c) => ({
+              label: `${c.name}${c.effectText ? ` — ${c.effectText}` : ""}`,
+              photoUrl: c.photoUrl,
+              card: c,
+              onPick: () => {
+                const real = side.deck.find((x) => x.name === c.name && x.category === "tool");
+                if (real) {
+                  side.deck = side.deck.filter((x) => x.uid !== real.uid);
+                  side.hand.push(real);
+                  pendingHandUids.add(real.uid);
+                  gotNames.push(real.name);
+                  gotCards.push(real);
+                }
+                finishArven();
               }
-              finishArven();
-            }
-          })), true, finishArven);
+            }))
+          ], true, finishArven);
         };
 
         if (goodsList.length > 0) {
           const uMap = new Map();
           goodsList.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-          openSelectModal(`${card.name}（1/2：グッズ）`, "山札から手札に加えるグッズを1枚選択（不要なら✕）", [...uMap.values()].map((c) => ({
-            label: `${c.name}${c.effectText ? ` — ${c.effectText}` : ""}`,
-            photoUrl: c.photoUrl,
-            onPick: () => {
-              const real = side.deck.find((x) => x.name === c.name && x.category === "goods");
-              if (real) {
-                side.deck = side.deck.filter((x) => x.uid !== real.uid);
-                side.hand.push(real);
-                pendingHandUids.add(real.uid);
-                gotNames.push(real.name);
-                gotCards.push(real);
+          openSelectModal(`${card.name}（1/2：グッズ）`, "山札から手札に加えるグッズを1枚選択", [
+            { label: "⏭️ 対象なし（グッズは選ばず次へ）", onPick: stepTool },
+            ...[...uMap.values()].map((c) => ({
+              label: `${c.name}${c.effectText ? ` — ${c.effectText}` : ""}`,
+              photoUrl: c.photoUrl,
+              card: c,
+              onPick: () => {
+                const real = side.deck.find((x) => x.name === c.name && x.category === "goods");
+                if (real) {
+                  side.deck = side.deck.filter((x) => x.uid !== real.uid);
+                  side.hand.push(real);
+                  pendingHandUids.add(real.uid);
+                  gotNames.push(real.name);
+                  gotCards.push(real);
+                }
+                stepTool();
               }
-              stepTool();
-            }
-          })), true, stepTool);
+            }))
+          ], true, stepTool);
         } else {
           stepTool();
         }
@@ -3965,22 +4071,37 @@ const swMode = getAttackSwitchOpponentMode(atk);
         addLog(`⚡ AIが「${card.name}」で${donor.card.name}の${movedEne.name}を${side.active.card.name}へ付け替えた！`, "trainer");
         if (onDone) onDone();
         return { ok: true, summary: `${donor.card.name} → ${side.active.card.name} へエネルギー移動！` };
-      } else {
-        openSelectModal(`⚡ ${card.name}（1/2：移動元）`, "エネルギーを外すポケモンを選んでください", donorSlots.map((fromSl) => ({
+  } else {
+        const pickDestAndMove = (fromSl, eneIdx) => {
+          const destSlots = allSlots.filter((sl) => sl !== fromSl);
+          openSelectModal(`⚡ ${card.name}（移動先を選択）`, `${fromSl.energies[eneIdx].name}をつけるポケモンを選んでください`, destSlots.map((toSl) => ({
+            label: `${toSl.card.name}（現在エネ ${toSl.energies.length}個）`,
+            photoUrl: toSl.card.photoUrl,
+            card: toSl.card,
+            onPick: () => {
+              consumeCard();
+              const [moved] = fromSl.energies.splice(eneIdx, 1);
+              toSl.energies.push(moved);
+              addLog(`⚡ 「${card.name}」で${fromSl.card.name}の${moved.name}を${toSl.card.name}へ付け替えた！`, "trainer");
+              if (onDone) onDone();
+            }
+          })), true);
+        };
+
+        openSelectModal(`⚡ ${card.name}（移動元を選択）`, "エネルギーを外すポケモンを選んでください", donorSlots.map((fromSl) => ({
           label: `${fromSl.card.name}（エネ ${fromSl.energies.length}個）`,
           photoUrl: fromSl.card.photoUrl,
+          card: fromSl.card,
           onPick: () => {
-            const destSlots = allSlots.filter((sl) => sl !== fromSl);
-            openSelectModal(`⚡ ${card.name}（2/2：移動先）`, "エネルギーをつける先のポケモンを選んでください", destSlots.map((toSl) => ({
-              label: `${toSl.card.name}（現在エネ ${toSl.energies.length}個）`,
-              photoUrl: toSl.card.photoUrl,
-              onPick: () => {
-                consumeCard();
-                const moved = fromSl.energies.pop();
-                toSl.energies.push(moved);
-                addLog(`⚡ 「${card.name}」で${fromSl.card.name}の${moved.name}を${toSl.card.name}へ付け替えた！`, "trainer");
-                if (onDone) onDone();
-              }
+            if (fromSl.energies.length === 1) {
+              pickDestAndMove(fromSl, 0);
+              return;
+            }
+            openSelectModal(`🔋 ${card.name}（エネルギー選択）`, `${fromSl.card.name}から移動するエネルギーを選んでください`, fromSl.energies.map((e, ei) => ({
+              label: `${(TYPE_INFO[e.type] || TYPE_INFO["無色"]).icon} ${e.name}`,
+              photoUrl: e.photoUrl,
+              card: e,
+              onPick: () => pickDestAndMove(fromSl, ei)
             })), true);
           }
         })), true);
@@ -4152,19 +4273,30 @@ const swMode = getAttackSwitchOpponentMode(atk);
           }
           const uMap = new Map();
           curCands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-          openSelectModal(`${card.name}（残り${remaining}匹）`, "ベンチに出すたねポケモンを選んでください", [...uMap.values()].map((c) => ({
-            label: `${c.name}（HP ${c.hp || 70}）`,
-            photoUrl: c.photoUrl,
-            onPick: () => {
-              const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon");
-              if (real) {
-                side.deck = side.deck.filter((x) => x.uid !== real.uid);
-                side.bench.push(createPokemonSlot(real, G.turn));
-                addLog(`🎒 「${card.name}」で${real.name}をベンチに出した！`, "trainer");
+          openSelectModal(`${card.name}（残り${remaining}匹）`, "ベンチに出すたねポケモンを選んでください", [
+            {
+              label: "⏭️ 対象なし（ベンチに出さず山札を切る）",
+              onPick: () => {
+                shuffle(side.deck);
+                addLog(`🎒 「${card.name}」を使用したが、ベンチには出さず山札を切った。`, "trainer");
+                if (onDone) onDone();
               }
-              pickOne(remaining - 1);
-            }
-          })), true, () => { shuffle(side.deck); if (onDone) onDone(); });
+            },
+            ...[...uMap.values()].map((c) => ({
+              label: `${c.name}（HP ${c.hp || 70}）`,
+              photoUrl: c.photoUrl,
+              card: c,
+              onPick: () => {
+                const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon");
+                if (real) {
+                  side.deck = side.deck.filter((x) => x.uid !== real.uid);
+                  side.bench.push(createPokemonSlot(real, G.turn));
+                  addLog(`🎒 「${card.name}」で${real.name}をベンチに出した！`, "trainer");
+                }
+                pickOne(remaining - 1);
+              }
+            }))
+          ], true, () => { shuffle(side.deck); if (onDone) onDone(); });
         };
         pickOne(maxPick);
         return { ok: true, summary: "" };
@@ -4193,26 +4325,38 @@ const swMode = getAttackSwitchOpponentMode(atk);
           if (left <= 0) {
             const uMap = new Map();
             side.deck.filter((c) => c.category === "pokemon").forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-            openSelectModal(`${card.name}：ポケモン選択`, "山札から手札に加えるポケモンを選択", [...uMap.values()].map((c) => ({
-              label: `${c.name}（${c.stage || "たね"}・HP ${c.hp || 80}）`,
-              photoUrl: c.photoUrl,
-              onPick: () => {
-                const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon");
-                if (real) {
-                  side.deck = side.deck.filter((x) => x.uid !== real.uid);
-                  side.hand.push(real);
-                  enqueuePlayerHandShowcase([real], "🔍 山札から手札へ！");
-                  addLog(`🎒 「${card.name}」で${real.name}を手札に加えた！`, "trainer");
+           openSelectModal(`${card.name}：ポケモン選択`, "山札から手札に加えるポケモンを選択", [
+              {
+                label: "⏭️ 対象なし（手札に加えず山札を切る）",
+                onPick: () => {
+                  shuffle(side.deck);
+                  addLog(`🎒 「${card.name}」を使用したが、手札には加えず山札を切った。`, "trainer");
+                  if (onDone) onDone();
                 }
-                shuffle(side.deck);
-                if (onDone) onDone();
-              }
-            })), true, () => { shuffle(side.deck); if (onDone) onDone(); });
+              },
+              ...[...uMap.values()].map((c) => ({
+                label: `${c.name}（${c.stage || "たね"}・HP ${c.hp || 80}）`,
+                photoUrl: c.photoUrl,
+                card: c,
+                onPick: () => {
+                  const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon");
+                  if (real) {
+                    side.deck = side.deck.filter((x) => x.uid !== real.uid);
+                    side.hand.push(real);
+                    enqueuePlayerHandShowcase([real], "🔍 山札から手札へ！");
+                    addLog(`🎒 「${card.name}」で${real.name}を手札に加えた！`, "trainer");
+                  }
+                  shuffle(side.deck);
+                  if (onDone) onDone();
+                }
+              }))
+            ], true, () => { shuffle(side.deck); if (onDone) onDone(); });
             return;
           }
           openSelectModal(`${card.name}：トラッシュ（残り${left}枚）`, "手札からトラッシュするカードを選んでください", side.hand.map((h) => ({
             label: `${h.name}`,
             photoUrl: h.photoUrl,
+            card: h,
             onPick: () => {
               side.hand = side.hand.filter((x) => x.uid !== h.uid);
               side.discard.push(h);
@@ -4232,36 +4376,78 @@ const swMode = getAttackSwitchOpponentMode(atk);
       if (others.length < 1) { if (sideKey === "player") toast("トラッシュする手札が1枚足りません"); return false; }
       consumeCard();
 
-      const grantEnergies = () => {
-        const take = side.deck.filter((c) => c.category === "energy").slice(0, 2);
-        take.forEach((e) => { side.deck = side.deck.filter((x) => x.uid !== e.uid); side.hand.push(e); });
-        shuffle(side.deck);
-        addLog(`🔋 ${side.name}が「${card.name}」でエネルギーを${take.length}枚手札に加えた！`, "trainer");
-        if (side === G.player && take.length > 0) enqueuePlayerHandShowcase(take, "🔋 山札から手札へ！");
-        if (onDone) onDone();
-        return take.length;
-      };
-
       if (sideKey === "ai") {
         const t = others[0];
         side.hand = side.hand.filter((x) => x.uid !== t.uid);
         side.discard.push(t);
-        const got = grantEnergies();
-        return { ok: true, summary: `山札からエネルギーを${got}枚手札に加えた` };
+        const take = side.deck.filter((c) => c.category === "energy").slice(0, 2);
+        take.forEach((e) => { side.deck = side.deck.filter((x) => x.uid !== e.uid); side.hand.push(e); });
+        shuffle(side.deck);
+        addLog(`🔋 AIが「${card.name}」でエネルギーを${take.length}枚手札に加えた！`, "trainer");
+        if (onDone) onDone();
+        return { ok: true, summary: `山札からエネルギーを${take.length}枚手札に加えた` };
       } else {
+        const pickEnergyFromDeck = (picked) => {
+          const curEnes = side.deck.filter((c) => c.category === "energy");
+          if (picked.length >= 2 || curEnes.length === 0) {
+            shuffle(side.deck);
+            if (picked.length > 0) {
+              enqueuePlayerHandShowcase(picked, `🔋 ${card.name}（${picked.length}枚）`);
+              addLog(`🔋 「${card.name}」で${picked.map((x) => x.name).join("・")}を手札に加えた！`, "trainer");
+            } else {
+              addLog(`🔋 「${card.name}」を使用したが、手札には加えず山札を切った。`, "trainer");
+            }
+            if (onDone) onDone();
+            return;
+          }
+          const uMap = new Map();
+          curEnes.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
+          const opts = [
+            {
+              label: picked.length === 0 ? "⏭️ 対象なし（手札に加えず山札を切る）" : `✅ 選んだ${picked.length}枚を手札に加えて確定`,
+              onPick: () => {
+                shuffle(side.deck);
+                if (picked.length > 0) {
+                  enqueuePlayerHandShowcase(picked, `🔋 ${card.name}（${picked.length}枚）`);
+                  addLog(`🔋 「${card.name}」で${picked.map((x) => x.name).join("・")}を手札に加えた！`, "trainer");
+                } else {
+                  addLog(`🔋 「${card.name}」を使用したが、手札には加えず山札を切った。`, "trainer");
+                }
+                if (onDone) onDone();
+              }
+            },
+            ...[...uMap.values()].map((c) => ({
+              label: `🔋 ${c.name}`,
+              photoUrl: c.photoUrl,
+              card: c,
+              onPick: () => {
+                const real = side.deck.find((x) => x.name === c.name && x.category === "energy");
+                if (real) {
+                  side.deck = side.deck.filter((x) => x.uid !== real.uid);
+                  side.hand.push(real);
+                  pickEnergyFromDeck([...picked, real]);
+                } else {
+                  pickEnergyFromDeck(picked);
+                }
+              }
+            }))
+          ];
+          openSelectModal(`🔋 ${card.name}（${picked.length}/2枚選択中）`, "山札から手札に加えるエネルギーを選択（2枚まで）", opts, false);
+        };
+
         openSelectModal(`${card.name}：1枚トラッシュ`, "手札からトラッシュするカードを1枚選んでください", side.hand.map((h) => ({
           label: h.name,
           photoUrl: h.photoUrl,
+          card: h,
           onPick: () => {
             side.hand = side.hand.filter((x) => x.uid !== h.uid);
             side.discard.push(h);
-            grantEnergies();
+            pickEnergyFromDeck([]);
           }
         })), false);
         return { ok: true, summary: "" };
       }
     }
-
     if (eff === "recover_discard") {
       const cands = side.discard.filter((c) => c.category === "pokemon" || c.category === "energy");
       if (cands.length === 0) { if (sideKey === "player") toast("トラッシュにポケモン・エネルギーがありません"); return false; }
@@ -4829,8 +5015,7 @@ window.runAiTurn = runAiTurn;
 
     if (card.category === "stadium") {
       if (G.stadiumPlayedThisTurn) return { disabled: true, label: "この番はすでにスタジアムを出しました" };
-      if (G.stadium && G.stadium.name === card.name) return { disabled: true, label: "同じスタジアムが場に出ています" };
-      return { disabled: false, label: "🏟️ スタジアムを場に出す" };
+      return { disabled: false, label: G.stadium ? "🏟️ スタジアムを貼り替える" : "🏟️ スタジアムを場に出す" };
     }
 
     return { disabled: false, label: "カードを使う" };
@@ -4858,28 +5043,39 @@ function useStadiumEffect(sideKey) {
     const eff = st.trainerEffect || "none";
     const side = G[sideKey];
 
-    if (eff === "stadium_search_basic") {
+   if (eff === "stadium_search_basic") {
       if (side.bench.length >= 5) return toast("ベンチがいっぱいです（最大5匹）");
-      const cands = side.deck.filter((c) => c.category === "pokemon" && (c.stage || "たね") === "たね");
+      const cands = side.deck.filter((c) => c.category === "pokemon" && getNormalizedStage(c) === "たね");
       if (cands.length === 0) return toast("山札にたねポケモンがいません");
       const uMap = new Map();
       cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`🏟️ ${st.name}`, "ベンチに出すたねポケモンを1枚選んでください", [...uMap.values()].map((c) => ({
-        label: `${c.name}（HP ${c.hp || 70}）`,
-        photoUrl: c.photoUrl,
-        card: c,
-        onPick: () => {
-          const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon" && (x.stage || "たね") === "たね");
-          if (real) {
-            side.deck = side.deck.filter((x) => x.uid !== real.uid);
-            side.bench.push(createPokemonSlot(real, G.turn));
+      openSelectModal(`🏟️ ${st.name}`, "ベンチに出すたねポケモンを1枚選んでください", [
+        {
+          label: "⏭️ 対象なし（ベンチに出さず山札を切る）",
+          onPick: () => {
             shuffle(side.deck);
             G.stadiumUsedThisTurn = true;
-            addLog(`🏟️ スタジアム「${st.name}」の効果で${real.name}をベンチに出した！`, "trainer");
+            addLog(`🏟️ スタジアム「${st.name}」の効果を使用したが、ベンチには出さず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        }
-      })), true);
+        },
+        ...[...uMap.values()].map((c) => ({
+          label: `${c.name}（HP ${c.hp || 70}）`,
+          photoUrl: c.photoUrl,
+          card: c,
+          onPick: () => {
+            const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon" && getNormalizedStage(x) === "たね");
+            if (real) {
+              side.deck = side.deck.filter((x) => x.uid !== real.uid);
+              side.bench.push(createPokemonSlot(real, G.turn));
+              shuffle(side.deck);
+              G.stadiumUsedThisTurn = true;
+              addLog(`🏟️ スタジアム「${st.name}」の効果で${real.name}をベンチに出した！`, "trainer");
+              renderBattleArena();
+            }
+          }
+        }))
+      ], true);
       return;
     }
 
@@ -4901,28 +5097,39 @@ function useStadiumEffect(sideKey) {
       return;
     }
 
-    if (eff === "stadium_energy_hand") {
+   if (eff === "stadium_energy_hand") {
       const enes = side.deck.filter((c) => c.category === "energy");
       if (enes.length === 0) return toast("山札にエネルギーがありません");
       const uMap = new Map();
       enes.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`🏟️ ${st.name}`, "手札に加えるエネルギーを1枚選んでください", [...uMap.values()].map((c) => ({
-        label: c.name,
-        photoUrl: c.photoUrl,
-        card: c,
-        onPick: () => {
-          const real = side.deck.find((x) => x.name === c.name && x.category === "energy");
-          if (real) {
-            side.deck = side.deck.filter((x) => x.uid !== real.uid);
-            side.hand.push(real);
+      openSelectModal(`🏟️ ${st.name}`, "手札に加えるエネルギーを1枚選んでください", [
+        {
+          label: "⏭️ 対象なし（手札に加えず山札を切る）",
+          onPick: () => {
             shuffle(side.deck);
             G.stadiumUsedThisTurn = true;
-            if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], "🏟️ スタジアムで手札へ！");
-            addLog(`🏟️ スタジアム「${st.name}」の効果で${real.name}を手札に加えた！`, "trainer");
+            addLog(`🏟️ スタジアム「${st.name}」の効果を使用したが、手札には加えず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        }
-      })), true);
+        },
+        ...[...uMap.values()].map((c) => ({
+          label: c.name,
+          photoUrl: c.photoUrl,
+          card: c,
+          onPick: () => {
+            const real = side.deck.find((x) => x.name === c.name && x.category === "energy");
+            if (real) {
+              side.deck = side.deck.filter((x) => x.uid !== real.uid);
+              side.hand.push(real);
+              shuffle(side.deck);
+              G.stadiumUsedThisTurn = true;
+              if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], "🏟️ スタジアムで手札へ！");
+              addLog(`🏟️ スタジアム「${st.name}」の効果で${real.name}を手札に加えた！`, "trainer");
+              renderBattleArena();
+            }
+          }
+        }))
+      ], true);
       return;
     }
 
@@ -5307,25 +5514,36 @@ if (eff === "stadium_prism_tower") {
       const hasFestivalLead = act && act.card && (act.card.abilityType === "festival_lead" || String(act.card.abilityName || "").includes("お祭りおんど"));
       if (!hasFestivalLead) return toast("バトルポケモンが特性「お祭りおんど」を持っていないため使えません");
       if (side.deck.length === 0) return toast("山札が0枚です");
-      const uMap = new Map();
+     const uMap = new Map();
       side.deck.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`🥁 特性「${abName}」`, "山札から手札に加えるカードを1枚選択", [...uMap.values()].map((c) => ({
-        label: c.name,
-        photoUrl: c.photoUrl,
-        card: c,
-        onPick: () => {
-          const real = side.deck.find((x) => x.name === c.name);
-          if (real) {
-            side.deck = side.deck.filter((x) => x.uid !== real.uid);
-            side.hand.push(real);
+      openSelectModal(`🥁 特性「${abName}」`, "山札から手札に加えるカードを1枚選択", [
+        {
+          label: "⏭️ 対象なし（手札に加えず山札を切る）",
+          onPick: () => {
             shuffle(side.deck);
             markUsed();
-            if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], `🥁 ${abName}`);
-            addLog(`🥁 ${card.name}の特性「${abName}」で${real.name}を手札に加えた！`, "trainer");
+            addLog(`🥁 ${card.name}の特性「${abName}」を使用したが、手札には加えず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        }
-      })), true);
+        },
+        ...[...uMap.values()].map((c) => ({
+          label: c.name,
+          photoUrl: c.photoUrl,
+          card: c,
+          onPick: () => {
+            const real = side.deck.find((x) => x.name === c.name);
+            if (real) {
+              side.deck = side.deck.filter((x) => x.uid !== real.uid);
+              side.hand.push(real);
+              shuffle(side.deck);
+              markUsed();
+              if (typeof enqueuePlayerHandShowcase === "function") enqueuePlayerHandShowcase([real], `🥁 ${abName}`);
+              addLog(`🥁 ${card.name}の特性「${abName}」で${real.name}を手札に加えた！`, "trainer");
+              renderBattleArena();
+            }
+          }
+        }))
+      ], true);
       return;
     }
 
@@ -5376,48 +5594,70 @@ if (eff === "stadium_prism_tower") {
       if (side.deck.length === 0) return toast("山札が0枚です");
       const uMap = new Map();
       side.deck.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`✨ 特性「${abName}」`, "山札から手札に加えるカードを1枚選んでください", [...uMap.values()].map((c) => ({
-        label: c.name,
-        photoUrl: c.photoUrl,
-        card: c,
-        onPick: () => {
-          const real = side.deck.find((x) => x.name === c.name);
-          if (real) {
-            side.deck = side.deck.filter((x) => x.uid !== real.uid);
-            side.hand.push(real);
+      openSelectModal(`✨ 特性「${abName}」`, "山札から手札に加えるカードを1枚選んでください", [
+        {
+          label: "⏭️ 対象なし（手札に加えず山札を切る）",
+          onPick: () => {
             shuffle(side.deck);
             markUsed();
-            addLog(`✨ ${card.name}の特性「${abName}」で「${real.name}」を手札に加えた！`, "trainer");
-            showHandAnim([real], `✨ ${abName}`);
+            addLog(`✨ ${card.name}の特性「${abName}」を使用したが、手札には加えず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        }
-      })), true);
+        },
+        ...[...uMap.values()].map((c) => ({
+          label: c.name,
+          photoUrl: c.photoUrl,
+          card: c,
+          onPick: () => {
+            const real = side.deck.find((x) => x.name === c.name);
+            if (real) {
+              side.deck = side.deck.filter((x) => x.uid !== real.uid);
+              side.hand.push(real);
+              shuffle(side.deck);
+              markUsed();
+              addLog(`✨ ${card.name}の特性「${abName}」で「${real.name}」を手札に加えた！`, "trainer");
+              showHandAnim([real], `✨ ${abName}`);
+              renderBattleArena();
+            }
+          }
+        }))
+      ], true);
       return;
     }
 
     if (eff === "search_basic_bench") {
       if (side.bench.length >= 5) return toast("ベンチがいっぱいです（最大5匹）");
-      const cands = side.deck.filter((c) => c.category === "pokemon" && (c.stage || "たね") === "たね");
+      const cands = side.deck.filter((c) => c.category === "pokemon" && getNormalizedStage(c) === "たね");
       if (cands.length === 0) return toast("山札にたねポケモンがいません");
       const uMap = new Map();
       cands.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`✨ 特性「${abName}」`, "ベンチに出すたねポケモンを1枚選んでください", [...uMap.values()].map((c) => ({
-        label: `${c.name}（HP ${c.hp || 70}）`,
-        photoUrl: c.photoUrl,
-        card: c,
-        onPick: () => {
-          const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon" && (x.stage || "たね") === "たね");
-          if (real) {
-            side.deck = side.deck.filter((x) => x.uid !== real.uid);
-            side.bench.push(createPokemonSlot(real, G.turn));
+      openSelectModal(`✨ 特性「${abName}」`, "ベンチに出すたねポケモンを1枚選んでください", [
+        {
+          label: "⏭️ 対象なし（ベンチに出さず山札を切る）",
+          onPick: () => {
             shuffle(side.deck);
             markUsed();
-            addLog(`✨ ${card.name}の特性「${abName}」で${real.name}をベンチに出した！`, "trainer");
+            addLog(`✨ ${card.name}の特性「${abName}」を使用したが、ベンチには出さず山札を切った。`, "trainer");
             renderBattleArena();
           }
-        }
-      })), true);
+        },
+        ...[...uMap.values()].map((c) => ({
+          label: `${c.name}（HP ${c.hp || 70}）`,
+          photoUrl: c.photoUrl,
+          card: c,
+          onPick: () => {
+            const real = side.deck.find((x) => x.name === c.name && x.category === "pokemon" && getNormalizedStage(x) === "たね");
+            if (real) {
+              side.deck = side.deck.filter((x) => x.uid !== real.uid);
+              side.bench.push(createPokemonSlot(real, G.turn));
+              shuffle(side.deck);
+              markUsed();
+              addLog(`✨ ${card.name}の特性「${abName}」で${real.name}をベンチに出した！`, "trainer");
+              renderBattleArena();
+            }
+          }
+        }))
+      ], true);
       return;
     }
 
@@ -5429,7 +5669,47 @@ if (eff === "stadium_prism_tower") {
       const targets = [side.active, ...side.bench].filter(Boolean);
       const uMap = new Map();
       enes.forEach((c) => { if (!uMap.has(c.name)) uMap.set(c.name, c); });
-      openSelectModal(`✨ 特性「${abName}」（1/2：エネ選択）`, `${fromDeck ? "山札" : "トラッシュ"}からつけるエネルギーを選択`, [...uMap.values()].map((e) => ({
+      const eneOpts = [...uMap.values()].map((e) => ({
+        label: e.name,
+        photoUrl: e.photoUrl,
+        card: e,
+        onPick: () => {
+          openSelectModal(`✨ 特性「${abName}」（2/2：つける先）`, `${e.name}をつける自分のポケモンを選択`, targets.map((sl) => ({
+            label: `${sl === side.active ? "【バトル場】" : "【ベンチ】"}${sl.card.name}（エネ${sl.energies.length}）`,
+            photoUrl: sl.card.photoUrl,
+            card: sl.card,
+            onPick: () => {
+              const real = srcArr.find((x) => x.name === e.name && x.category === "energy");
+              if (real) {
+                if (fromDeck) {
+                  side.deck = side.deck.filter((x) => x.uid !== real.uid);
+                  shuffle(side.deck);
+                } else {
+                  side.discard = side.discard.filter((x) => x.uid !== real.uid);
+                }
+                sl.energies.push(real);
+                markUsed();
+                addLog(`✨ ${card.name}の特性「${abName}」で${sl.card.name}に${real.name}をつけた！`, "trainer");
+                renderBattleArena();
+              }
+            }
+          })), true);
+        }
+      }));
+      if (fromDeck) {
+        eneOpts.unshift({
+          label: "⏭️ 対象なし（つけずに山札を切る）",
+          onPick: () => {
+            shuffle(side.deck);
+            markUsed();
+            addLog(`✨ ${card.name}の特性「${abName}」を使用したが、エネルギーはつけずに山札を切った。`, "trainer");
+            renderBattleArena();
+          }
+        });
+      }
+      openSelectModal(`✨ 特性「${abName}」（1/2：エネ選択）`, `${fromDeck ? "山札" : "トラッシュ"}からつけるエネルギーを選択`, eneOpts, true);
+      return;
+    }
         label: e.name,
         photoUrl: e.photoUrl,
         card: e,
@@ -6434,12 +6714,23 @@ if (eff === "iono_attach_hand_lightning") {
       card = zoomState.list[0];
       if (!card) { closeCardZoom(); return; }
       document.getElementById("btlHzPos").textContent = "🛠️ ついているどうぐ（グッズ）";
-    } else if (zoomState.mode === "select") {
+   } else if (zoomState.mode === "select") {
       totalLen = zoomState.list.length;
       if (totalLen === 0) { closeCardZoom(); return; }
       zoomState.idx = Math.max(0, Math.min(totalLen - 1, zoomState.idx));
       card = zoomState.list[zoomState.idx].card;
       document.getElementById("btlHzPos").textContent = `🔍 カード確認（${zoomState.idx + 1} / ${totalLen}・左右スワイプ可）`;
+    } else if (zoomState.mode === "spec") {
+      totalLen = zoomState.list.length;
+      if (totalLen === 0) { closeCardZoom(); return; }
+      zoomState.idx = Math.max(0, Math.min(totalLen - 1, zoomState.idx));
+      const it = zoomState.list[zoomState.idx];
+      card = {
+        name: it.binder.name,
+        photoUrl: it.photoUrl,
+        ...it.spec
+      };
+      document.getElementById("btlHzPos").textContent = `📝 設定カード確認（${zoomState.idx + 1} / ${totalLen}・左右スワイプ可）`;
     } else {
       totalLen = zoomState.list.length;
       if (totalLen === 0) { closeCardZoom(); return; }
@@ -6562,12 +6853,10 @@ if (eff === "iono_attach_hand_lightning") {
           return { disabled: false, label: "🛠️ ポケモンにつける" };
         }
 
-        if (c.category === "stadium") {
+       if (c.category === "stadium") {
           if (G.stadiumPlayedThisTurn) return { disabled: true, label: "この番はすでにスタジアムを出しました" };
-          if (G.stadium && G.stadium.name === c.name) return { disabled: true, label: "同じスタジアムが場に出ています" };
-          return { disabled: false, label: "🏟️ スタジアムを場に出す" };
+          return { disabled: false, label: G.stadium ? "🏟️ スタジアムを貼り替える" : "🏟️ スタジアムを場に出す" };
         }
-
         return { disabled: false, label: "カードを使う" };
       };
 
@@ -7027,9 +7316,8 @@ if (eff === "iono_attach_hand_lightning") {
           executeRetreat(i, []);
           return;
         }
-        const uniqueKinds = new Set(activeSlot.energies.map((e) => `${e.name}__${e.type}`));
-        if (activeSlot.energies.length === cost || uniqueKinds.size <= 1) {
-          const autoUids = activeSlot.energies.slice(-cost).map((e) => e.uid);
+        if (activeSlot.energies.length === cost) {
+          const autoUids = activeSlot.energies.map((e) => e.uid);
           executeRetreat(i, autoUids);
         } else {
           pickRetreatEnergies(i, []);
@@ -7570,12 +7858,17 @@ if (eff === "iono_attach_hand_lightning") {
     const catFilterEl = document.getElementById("btlSpecsCatFilter");
     const cardSelectEl = document.getElementById("btlSpecsCardSelect");
 
-    body.innerHTML = items.map((it, idx) => {
+   body.innerHTML = items.map((it, idx) => {
       const s = it.spec;
       return `
         <div class="btl-spec-row" data-idx="${idx}">
           <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
-            ${it.photoUrl ? `<img src="${it.photoUrl}" style="width:36px;aspect-ratio:63/88;object-fit:cover;border-radius:4px;" />` : `<div style="width:36px;aspect-ratio:63/88;background:#e2e8f0;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:14px;">🃏</div>`}
+            <button type="button" class="sp-zoom-thumb" data-idx="${idx}" title="タップでカード拡大" style="padding:0;border:0;background:transparent;cursor:pointer;flex-shrink:0;position:relative;">
+              ${it.photoUrl
+                ? `<img src="${it.photoUrl}" style="width:42px;aspect-ratio:63/88;object-fit:cover;border-radius:5px;display:block;border:1.5px solid #cbd5e1;" />`
+                : `<div style="width:42px;aspect-ratio:63/88;background:#e2e8f0;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:15px;">🃏</div>`}
+              <span style="position:absolute;right:1px;bottom:1px;background:rgba(15,23,42,0.75);color:#fff;font-size:8px;padding:0 3px;border-radius:3px;">🔍</span>
+            </button>
             <div style="flex:1;min-width:0;">
               <div style="font-weight:900;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.binder.name)}</div>
               <select class="form-control sp-cat" style="padding:3px 6px;font-size:11px;margin-top:3px;">
@@ -7592,6 +7885,20 @@ if (eff === "iono_attach_hand_lightning") {
         </div>
       `;
     }).join("");
+
+    body.querySelectorAll(".sp-zoom-thumb").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        zoomState = {
+          mode: "spec",
+          idx: Number(btn.dataset.idx) || 0,
+          owner: "spec",
+          list: items
+        };
+        renderCardZoom();
+        document.getElementById("btlHandZoomOverlay").classList.add("is-open");
+      });
+    });
 
     const applySpecsFilter = (rebuildCardOptions = false) => {
       const catVal = catFilterEl ? catFilterEl.value : "all";
