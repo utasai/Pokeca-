@@ -1,0 +1,25 @@
+{
+  "name": "ポケモンカード図鑑・所持枚数管理",
+  "short_name": "ポケカ管理",
+  "description": "ポケモンカードの図鑑・所持枚数・デッキ管理・対戦シミュレーター",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef3f8",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
